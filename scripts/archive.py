@@ -25,7 +25,7 @@ from urllib.parse import quote
 
 MANIFEST = "archive-manifest.json"
 FORMAT = "llm-wiki-skill"
-ROOT_FILES = {".wiki-schema.md", ".wiki-cache.json", "index.md", "log.md", "purpose.md"}
+ROOT_FILES = {".wiki-schema.md", ".wiki-cache.json", "AGENTS.md", "index.md", "log.md", "purpose.md"}
 ROOT_DIRS = {"raw", "wiki", "assets", "attachments", ".wiki-review"}
 REQUIRED = {".wiki-schema.md", "index.md", "log.md"}
 LOCK = ".wiki-review/lock"

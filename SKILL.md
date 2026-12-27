@@ -9,7 +9,7 @@ description: |
   消化、查询、健康检查等操作。不要在用户只是要求"总结这篇文章"时触发——必须是明确的
   知识库相关意图。
 metadata:
-  version: "3.6.98"
+  version: "3.7.1"
   author: sdyckjq-lab
   hermes:
     tags:
@@ -128,7 +128,7 @@ bash ${SKILL_DIR}/scripts/adapter-state.sh classify-run <source_id> <exit_code> 
 |---|---|
 | "初始化知识库"、"新建 wiki"、"创建知识库" | → **init** |
 | URL / 文件路径 / "添加素材"、"消化"、"整理" / 直接给链接 | → **ingest** |
-| "批量消化"、"把这些都整理" / 给了文件夹路径 | → **batch-ingest** |
+| "批量消化"、"把这些都整理" / 给了文件夹路径 | → **batch-ingest**（双轨批量只读流水线，见 [批量收件箱指南](scripts/skill-workflows/batch-ingest.md)） |
 | "关于 XX"、"查询"、"XX 是什么"、"总结一下" | → **query** |
 | "给我讲讲 XX"、"深度分析 XX"、"综述 XX"、"digest XX" | → **digest** |
 | "对比一下 X 和 Y"、"比较 X 和 Y"、"整理一下时间线"、"按时间排列" | → **digest**（指定格式） |
@@ -137,6 +137,7 @@ bash ${SKILL_DIR}/scripts/adapter-state.sh classify-run <source_id> <exit_code> 
 | "取消候选"、"替代候选"、"查看候选历史"、"整理 Review" | → [Review 候选管理](scripts/skill-workflows/review.md) |
 | "知识库状态"、"现在有什么"、"有多少素材" | → **status** |
 | "画个知识图谱"、"看看关联图"、"graph"、"知识库地图" | → **graph** |
+| "重建索引"、"分卷索引"、"蒸馏提醒"、"归档日志"、"清理 inbox" | → **scale**（工作流 15：`wiki-scale.py`） |
 | "删除素材"、"remove"、"delete source"、"移除" | → **delete** |
 | "结晶化"、"crystallize"、"把这个记进知识库"、"总结这段对话" | → **crystallize** |
 
@@ -446,11 +447,12 @@ bash ${SKILL_DIR}/scripts/adapter-state.sh classify-run <source_id> <exit_code> 
    - 如果脚本返回 `SUCCESS` → 写入和缓存都已更新
    - 如果脚本返回 `ERROR` → 写入或缓存失败，检查报错信息后重试
 
-9. **更新或创建实体页**（`wiki/entities/`）：
-   - 对每个关键概念，检查 `wiki/entities/` 下是否已有对应页面
-   - 如果已有 → 追加新信息，更新"不同素材中的观点"部分
-   - 如果没有 → 创建新实体页，参考 `templates/entity-template.md`
-   - 使用 `[[实体名]]` 语法做双向链接
+9. **更新或创建实体页**（`wiki/entities/`）——**严守 2-Source 门槛与归一化查重**：
+   - **2-Source 门槛**：单篇素材首次出现的一次性短语、金句或非核心边缘词**不要新建实体页**（在摘要正文中加粗或记 `[待创建]` 即可）；仅当概念/工具/人物被 **≥ 2 篇独立素材提及**或命中 `purpose.md` 核心领域时才建实体页。
+   - **建页前强制查重**：先执行 `python3 ${SKILL_DIR}/scripts/wiki-scale.py check-entity "${WIKI_PATH}" "<候选名>"` 核对归一化文件名、实体 `aliases` 与 `.wiki-schema.md` 别名词表。
+   - 如果已有（含别名命中）→ 复用规范实体，追加 `sources` 与“不同素材中的观点”，必要时补写 `aliases`
+   - 如果确认需新建 → 参考 `templates/entity-template.md`，`tags` 优先从 `.wiki-schema.md` 受控一级标签表中选取 2–4 个
+   - 新写链接优先用库内相对路径格式 `[[wiki/entities/规范名|规范名]]` 防止与 `raw/` 同名冲突
 
 10. **更新或创建主题页**（`wiki/topics/`）：
    - 识别素材涉及的主要研究主题
@@ -599,7 +601,9 @@ bash ${SKILL_DIR}/scripts/adapter-state.sh classify-run <source_id> <exit_code> 
 1. **确认知识库路径**：
    - 执行**通用前置检查**（见上方定义），获取知识库根路径和 `WIKI_LANG`
    - 如果没有可用知识库，提示用户先初始化
-2. **读取 index.md** 了解知识库全貌
+2. **轻量感知全貌（严禁整文件读取超大 `index.md`）**：
+   - 先读库根 `AGENTS.md`（若存在）与 `wiki/overview.md`。
+   - 仅当 `index.md` 为轻量分层导航（≤ 30 KB）时才整读 `index.md`；若为超大单体索引，直接跳过整读、交由下方 `query-cli.js search` 检索（可运行 `wiki-scale.py rebuild-index` 将其转为分层索引）。
 3. **搜索相关页面**：
    - 先读 [检索与证据指南](scripts/skill-workflows/query.md)，使用 `query-cli.js search`；默认 `--mode wiki`，用户要求“仅原文／原始资料”时用 `--mode raw`。
    - 脚本结合关键词、同组别名、标题、标签与明确的一跳双链，返回同页多个片段及覆盖限制；别名不跨组传递，歧义双链不猜测。
@@ -1179,3 +1183,16 @@ bash ${SKILL_DIR}/scripts/adapter-state.sh classify-run <source_id> <exit_code> 
 - 新捕获但未采用的版本不替代当前依据；正文相同但附件变化形成的新修订，也需要复核旧版引用。
 - 用户要求跟踪后才为选定页面建立 Review 问题；正文更新继续通过候选核对与显式采用，不把检查完成说成知识已更新。
 - 检索字节核验与新鲜度分开表达，扫描不完整时说明范围；不以旧引用仍可核验推断旧结论仍适用。
+
+---
+
+## 工作流 15：大规模知识库治理（scale）
+
+当知识库超过 200+ 页面（或用户要求“重建分层索引”“检查蒸馏提醒”“归档旧日志”“批量消化收件箱”）时，使用 `${SKILL_DIR}/scripts/wiki-scale.py`（零外部依赖，Python 3.8+）与 [批量收件箱指南](scripts/skill-workflows/batch-ingest.md)：
+
+- **分层索引重建**：`python3 "${SKILL_DIR}/scripts/wiki-scale.py" rebuild-index "${WIKI_PATH}"` — 将根 `index.md` 瘦身为轻量导航（< 20 KB），明细按季度与入链热度拆卷至 `wiki/indexes/`，并同步刷新 `wiki/overview.md` 实测计数；`lint-runner.sh` 已原生兼容 `wiki/indexes/`。
+- **实体建页查重**：`python3 "${SKILL_DIR}/scripts/wiki-scale.py" check-entity "${WIKI_PATH}" "<候选名>"` — 归一化文件名 + 实体 `aliases` + `.wiki-schema.md` 别名表联合查重。
+- **周期蒸馏提醒**：`python3 "${SKILL_DIR}/scripts/wiki-scale.py" distill-triggers "${WIKI_PATH}" --threshold 15` — 找出自上次更新后新增挂靠素材达阈值的活跃 Topic，提醒做专题蒸馏。
+- **日志按季归档**：`python3 "${SKILL_DIR}/scripts/wiki-scale.py" archive-log "${WIKI_PATH}" --keep-months 2` — 将早期日志归档到 `logs/log-YYYY-QN.md`，保持根 `log.md` 轻量。
+- **收件箱安全清理**：`python3 "${SKILL_DIR}/scripts/wiki-scale.py" clean-inbox "${WIKI_PATH}" [--apply]` — 核对 `inbox/` 与 `raw/`，安全清理已入库副本，保留未消化文件。
+- **派生图谱边界**：`wiki/graph-data.json`、`wiki/knowledge-graph.html`、`wiki/graph-warnings.json` 建议纳入 `.gitignore` 按需本地生成，避免放大 Git 历史。

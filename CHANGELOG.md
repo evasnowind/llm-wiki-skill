@@ -1,5 +1,18 @@
 # Changelog
 
+## v3.7.1 (2026-12-27)
+
+### 新增
+
+- 新增 `scripts/wiki-scale.py` 大规模知识库治理 CLI：支持轻量分层索引重建（根 `index.md` + `wiki/indexes/` 分卷并自动同步 `wiki/overview.md` 计数）、实体归一化查重（`check-entity`）、活跃主题周期蒸馏提醒（`distill-triggers`）、`log.md` 按季归档（`archive-log`）与 `inbox/` 安全清理（`clean-inbox`）。
+- 新增 `scripts/skill-workflows/batch-ingest.md` 双轨批量只读收件箱流水线指南，将外部只读文章批量入库与持续手工修订笔记（`markdown-cli` + `review-cli`）分离。
+
+### 改进
+
+- `SKILL.md` 融合原版 `v3.7.0`（`AGENTS.md` 开机读物、表格转义别名修复、图谱 IIFE 打包）与 Fork `v3.6.98` 全部能力；移除 `query` 整读超大 `index.md` 的硬编码，并在 `ingest` 中加入 2-Source 实体建页门槛与受控一级标签约束。
+- `scripts/lint-runner.sh` 原生兼容 `wiki/indexes/*.md` 分卷索引，避免分卷索引被误报为未收录页面。
+- `scripts/archive.py` 将根级 `AGENTS.md` 纳入归档范围。
+
 ## v3.7.0 (2026-11-20)
 
 ### 新增

@@ -1,0 +1,603 @@
+#!/usr/bin/env python3
+"""
+llm-wiki 大规模知识库治理工具（零外部依赖，Python 3.8+）
+
+子命令：
+  rebuild-index <kb_root>     生成轻量根 index.md + wiki/indexes/ 分卷明细索引，并同步刷新 wiki/overview.md 实测计数
+  check-entity <kb_root> <name> 归一化查重（文件名 / aliases / .wiki-schema.md 别名表），防重复建实体页
+  distill-triggers <kb_root>  检查长期未更新的高活跃 Topic 与核心综合页，输出建议蒸馏清单
+  archive-log <kb_root>       按季度归档早期 log.md 到 logs/log-YYYY-QN.md，保持根 log.md 轻量
+  clean-inbox <kb_root>       扫描 inbox/ 对比 raw/，默认 dry-run；加 --apply 清理已入库重复项
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+from collections import Counter, defaultdict
+from datetime import date, datetime
+from pathlib import Path
+
+
+def detect_eol(kb_root: Path) -> str:
+    ga = kb_root / ".gitattributes"
+    if ga.exists():
+        txt = ga.read_text(encoding="utf-8", errors="ignore")
+        if re.search(r"\*\.md\s+.*eol=crlf", txt):
+            return "\r\n"
+    idx = kb_root / "index.md"
+    if idx.exists():
+        raw = idx.read_bytes()[:4096]
+        if b"\r\n" in raw:
+            return "\r\n"
+    return "\n"
+
+
+def atomic_write(path: Path, text: str, eol: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if eol == "\r\n":
+        norm = norm.replace("\n", "\r\n")
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(norm.encode("utf-8"))
+    os.replace(tmp, path)
+
+
+def read_text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8", errors="ignore").replace("\r\n", "\n")
+
+
+def extract_summary_and_meta(path: Path) -> dict:
+    txt = read_text(path)
+    fm = ""
+    body = txt
+    if txt.startswith("---"):
+        end = txt.find("\n---", 3)
+        if end > 0:
+            fm = txt[3:end]
+            body = txt[end + 4 :]
+
+    updated = ""
+    m = re.search(r"^updated:\s*(\d{4}-\d{2}-\d{2})", fm, re.MULTILINE)
+    if m:
+        updated = m.group(1)
+    else:
+        m = re.search(r"^created:\s*(\d{4}-\d{2}-\d{2})", fm, re.MULTILINE)
+        if m:
+            updated = m.group(1)
+
+    aliases = []
+    m_al = re.search(r"^aliases:\s*\[(.*?)\]", fm, re.MULTILINE)
+    if m_al:
+        aliases = [a.strip().strip('"').strip("'") for a in m_al.group(1).split(",") if a.strip()]
+
+    tags = []
+    m_tg = re.search(r"^tags:\s*\[(.*?)\]", fm, re.MULTILINE)
+    if m_tg:
+        tags = [t.strip().strip('"').strip("'") for t in m_tg.group(1).split(",") if t.strip()]
+
+    quote = ""
+    for line in body.splitlines()[:25]:
+        s = line.strip()
+        if s.startswith("> "):
+            quote = re.sub(r"\s+", " ", s[2:].strip())
+            break
+    if len(quote) > 88:
+        quote = quote[:85] + "..."
+
+    links = re.findall(r"(?<!!)\[\[([^\]]+)\]\]", txt)
+    return {
+        "updated": updated,
+        "aliases": aliases,
+        "tags": tags,
+        "quote": quote,
+        "links": links,
+    }
+
+
+def norm_key(name: str) -> str:
+    return re.sub(r"[\s\-_\.·/]+", "", name.strip().lower())
+
+
+def parse_schema_aliases(kb_root: Path) -> list:
+    schema = kb_root / ".wiki-schema.md"
+    if not schema.exists():
+        return []
+    txt = read_text(schema)
+    groups = []
+    in_alias = False
+    in_code = False
+    for line in txt.splitlines():
+        if line.startswith("## ") and "别名" in line:
+            in_alias = True
+            continue
+        if in_alias and line.startswith("## "):
+            break
+        if in_alias and line.strip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_alias and in_code and "=" in line:
+            parts = [p.strip() for p in line.split("=") if p.strip()]
+            if len(parts) >= 2:
+                groups.append(parts)
+    return groups
+
+
+def quarter_of(stem: str) -> str:
+    m = re.match(r"^(\d{4})-(\d{2})", stem)
+    if not m:
+        return "other"
+    year, month = int(m.group(1)), int(m.group(2))
+    q = (month - 1) // 3 + 1
+    return f"{year}-Q{q}"
+
+
+def cmd_rebuild_index(args) -> int:
+    kb_root = Path(args.kb_root).resolve()
+    wiki = kb_root / "wiki"
+    if not wiki.exists():
+        print(f"ERROR: wiki/ not found under {kb_root}", file=sys.stderr)
+        return 1
+
+    eol = detect_eol(kb_root)
+    today = date.today().isoformat()
+
+    sources = sorted((wiki / "sources").glob("*.md")) if (wiki / "sources").exists() else []
+    entities = sorted((wiki / "entities").glob("*.md")) if (wiki / "entities").exists() else []
+    topics = sorted((wiki / "topics").glob("*.md")) if (wiki / "topics").exists() else []
+    comparisons = sorted((wiki / "comparisons").glob("*.md")) if (wiki / "comparisons").exists() else []
+    synthesis = sorted((wiki / "synthesis").glob("*.md")) if (wiki / "synthesis").exists() else []
+    synthesis_sessions = sorted((wiki / "synthesis" / "sessions").glob("*.md")) if (wiki / "synthesis" / "sessions").exists() else []
+    queries = sorted((wiki / "queries").glob("*.md")) if (wiki / "queries").exists() else []
+
+    all_wiki_md = [
+        p for p in wiki.rglob("*.md")
+        if "indexes" not in p.relative_to(wiki).parts
+    ]
+
+    # Compute in-degree across wiki pages (excluding wiki/indexes/)
+    in_deg = Counter()
+    meta_cache = {}
+    for p in all_wiki_md:
+        meta = extract_summary_and_meta(p)
+        meta_cache[p] = meta
+        for raw_link in meta["links"]:
+            target = raw_link.split("|")[0].split("#")[0].strip()
+            if not target or target.startswith("raw/") or target.startswith("inbox/"):
+                continue
+            stem = target.split("/")[-1]
+            if stem.endswith(".md"):
+                stem = stem[:-3]
+            if stem != p.stem:
+                in_deg[stem] += 1
+
+    indexes_dir = wiki / "indexes"
+    indexes_dir.mkdir(parents=True, exist_ok=True)
+    # Remove stale shard files before writing fresh ones
+    for old in indexes_dir.glob("*.md"):
+        old.unlink()
+
+    # 1. Shard sources by quarter
+    src_by_q = defaultdict(list)
+    for f in sources:
+        src_by_q[quarter_of(f.stem)].append(f)
+
+    source_shards = []
+    for q in sorted(src_by_q.keys(), reverse=True):
+        files = sorted(src_by_q[q], key=lambda x: x.stem, reverse=True)
+        shard_name = f"sources-{q}.md"
+        source_shards.append((q, shard_name, len(files)))
+        lines = [
+            f"# 素材摘要分卷索引（{q}）",
+            "",
+            f"> 自动生成：{today} | 共 {len(files)} 篇 | 返回 [[index.md|知识库总导航]]",
+            "",
+        ]
+        by_month = defaultdict(list)
+        for f in files:
+            m = re.match(r"^(\d{4}-\d{2})", f.stem)
+            by_month[m.group(1) if m else "未标注日期"].append(f)
+        for mon in sorted(by_month.keys(), reverse=True):
+            lines.append(f"## {mon}")
+            lines.append("")
+            for f in by_month[mon]:
+                qtxt = meta_cache.get(f, {}).get("quote", "")
+                suffix = f" — {qtxt}" if qtxt else ""
+                lines.append(f"- [[wiki/sources/{f.stem}|{f.stem}]]{suffix}")
+            lines.append("")
+        atomic_write(indexes_dir / shard_name, "\n".join(lines), eol)
+
+    # 2. Shard entities into core (in_deg >= 5) and longtail (in_deg < 5)
+    core_entities = sorted(
+        [f for f in entities if in_deg[f.stem] >= 5],
+        key=lambda x: (-in_deg[x.stem], x.stem.lower()),
+    )
+    longtail_entities = sorted(
+        [f for f in entities if in_deg[f.stem] < 5],
+        key=lambda x: x.stem.lower(),
+    )
+
+    core_lines = [
+        "# 核心实体分卷索引（入链 ≥ 5）",
+        "",
+        f"> 自动生成：{today} | 共 {len(core_entities)} 个核心实体 | 返回 [[index.md|知识库总导航]]",
+        "",
+    ]
+    for f in core_entities:
+        qtxt = meta_cache.get(f, {}).get("quote", "")
+        deg = in_deg[f.stem]
+        suffix = f" — {qtxt}" if qtxt else ""
+        core_lines.append(f"- [[wiki/entities/{f.stem}|{f.stem}]]（{deg}链）{suffix}")
+    atomic_write(indexes_dir / "entities-core.md", "\n".join(core_lines) + "\n", eol)
+
+    lt_lines = [
+        "# 长尾实体分卷索引（入链 < 5）",
+        "",
+        f"> 自动生成：{today} | 共 {len(longtail_entities)} 个长尾实体 | 返回 [[index.md|知识库总导航]]",
+        "",
+    ]
+    for f in longtail_entities:
+        qtxt = meta_cache.get(f, {}).get("quote", "")
+        suffix = f" — {qtxt}" if qtxt else ""
+        lt_lines.append(f"- [[wiki/entities/{f.stem}|{f.stem}]]{suffix}")
+    atomic_write(indexes_dir / "entities-longtail.md", "\n".join(lt_lines) + "\n", eol)
+
+    # 3. Build lightweight root index.md (< 20 KB) keeping standard section headings
+    total_wiki = len(all_wiki_md)
+    idx_lines = [
+        "# 知识库索引（分层导航）",
+        "",
+        f"> 最后更新：{today} | 本页为轻量根导航（明细已按分卷收纳于 `wiki/indexes/`，查全库请优先用 `query-cli.js search`）",
+        "",
+        "---",
+        "",
+        "## 概览",
+        "",
+        f"- 素材总数：{len(sources)}",
+        f"- 实体页总数：{len(entities)}（核心 ≥5 链：{len(core_entities)} / 长尾：{len(longtail_entities)}）",
+        f"- 主题页总数：{len(topics)}",
+        f"- 综合分析：{len(synthesis)}（另含会话结晶 {len(synthesis_sessions)} 篇）",
+        f"- 对比分析：{len(comparisons)}",
+        f"- 问答记录：{len(queries)}",
+        f"- Wiki 页面总数：{total_wiki}（不含 `wiki/indexes/` 分卷索引）",
+        "",
+        "## 分卷明细索引",
+        "",
+        f"- [[wiki/indexes/entities-core|核心实体索引（{len(core_entities)} 个）]]",
+        f"- [[wiki/indexes/entities-longtail|长尾实体索引（{len(longtail_entities)} 个）]]",
+    ]
+    for q, sname, cnt in source_shards:
+        idx_lines.append(f"- [[wiki/indexes/{sname[:-3]}|素材摘要 {q}（{cnt} 篇）]]")
+
+    idx_lines += ["", "## 综合分析", ""]
+    for f in synthesis:
+        qtxt = meta_cache.get(f, {}).get("quote", "")
+        suffix = f" — {qtxt}" if qtxt else ""
+        idx_lines.append(f"- [[wiki/synthesis/{f.stem}|{f.stem}]]{suffix}")
+    if synthesis_sessions:
+        idx_lines.append("")
+        idx_lines.append("### 会话结晶")
+        idx_lines.append("")
+        for f in synthesis_sessions:
+            idx_lines.append(f"- [[wiki/synthesis/sessions/{f.stem}|{f.stem}]]")
+
+    idx_lines += ["", "## 对比分析", ""]
+    for f in comparisons:
+        qtxt = meta_cache.get(f, {}).get("quote", "")
+        suffix = f" — {qtxt}" if qtxt else ""
+        idx_lines.append(f"- [[wiki/comparisons/{f.stem}|{f.stem}]]{suffix}")
+
+    idx_lines += ["", "## 主题页", ""]
+    for f in topics:
+        qtxt = meta_cache.get(f, {}).get("quote", "")
+        upd = meta_cache.get(f, {}).get("updated", "")
+        upd_tag = f" `{upd}`" if upd else ""
+        suffix = f" — {qtxt}" if qtxt else ""
+        idx_lines.append(f"- [[wiki/topics/{f.stem}|{f.stem}]]{upd_tag}{suffix}")
+
+    idx_lines += ["", "## 实体页", "", "> 仅展示 Top 30 高连接核心实体，完整列表见上方「核心实体索引 / 长尾实体索引」", ""]
+    for f in core_entities[:30]:
+        qtxt = meta_cache.get(f, {}).get("quote", "")
+        suffix = f" — {qtxt}" if qtxt else ""
+        idx_lines.append(f"- [[wiki/entities/{f.stem}|{f.stem}]]（{in_deg[f.stem]}链）{suffix}")
+
+    idx_lines += ["", "## 素材摘要", "", "> 仅展示最新 25 篇素材，完整历史按季度分卷见上方「素材摘要分卷索引」", ""]
+    recent_sources = sorted(sources, key=lambda x: x.stem, reverse=True)[:25]
+    for f in recent_sources:
+        qtxt = meta_cache.get(f, {}).get("quote", "")
+        suffix = f" — {qtxt}" if qtxt else ""
+        idx_lines.append(f"- [[wiki/sources/{f.stem}|{f.stem}]]{suffix}")
+
+    idx_lines += ["", "## 问答记录", ""]
+    for f in sorted(queries, key=lambda x: x.stem, reverse=True):
+        qtxt = meta_cache.get(f, {}).get("quote", "")
+        suffix = f" — {qtxt}" if qtxt else ""
+        idx_lines.append(f"- [[wiki/queries/{f.stem}|{f.stem}]]{suffix}")
+
+    root_idx_text = "\n".join(idx_lines) + "\n"
+    atomic_write(kb_root / "index.md", root_idx_text, eol)
+
+    # 4. Sync counts in wiki/overview.md if present
+    ov = wiki / "overview.md"
+    if ov.exists():
+        ov_txt = read_text(ov)
+        replacements = [
+            (r"(\|\s*素材\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(sources)}\g<2>"),
+            (r"(\|\s*实体\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(entities)}\g<2>"),
+            (r"(\|\s*主题\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(topics)}\g<2>"),
+            (r"(\|\s*对比\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(comparisons)}\g<2>"),
+            (r"(\|\s*综合\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(synthesis)}\g<2>"),
+        ]
+        new_ov = ov_txt
+        for pat, rep in replacements:
+            new_ov = re.sub(pat, rep, new_ov)
+        if new_ov != ov_txt:
+            atomic_write(ov, new_ov, eol)
+
+    res = {
+        "index_bytes": len(root_idx_text.encode("utf-8")),
+        "shards_written": len(source_shards) + 2,
+        "counts": {
+            "sources": len(sources),
+            "entities": len(entities),
+            "core_entities": len(core_entities),
+            "topics": len(topics),
+            "synthesis": len(synthesis),
+            "comparisons": len(comparisons),
+            "queries": len(queries),
+            "total_wiki": total_wiki,
+        },
+    }
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_check_entity(args) -> int:
+    kb_root = Path(args.kb_root).resolve()
+    entities_dir = kb_root / "wiki" / "entities"
+    cand = args.name.strip()
+    cand_norm = norm_key(cand)
+
+    # Build lookup from schema aliases
+    alias_groups = parse_schema_aliases(kb_root)
+    schema_canonical = None
+    for grp in alias_groups:
+        if any(norm_key(g) == cand_norm for g in grp):
+            schema_canonical = grp[0]
+            break
+
+    # Scan existing entity files & aliases
+    exact_match = None
+    norm_match = None
+    alias_match = None
+    if entities_dir.exists():
+        for f in sorted(entities_dir.glob("*.md")):
+            if f.stem == cand:
+                exact_match = f
+                break
+            if norm_key(f.stem) == cand_norm and norm_match is None:
+                norm_match = f
+            meta = extract_summary_and_meta(f)
+            if any(norm_key(a) == cand_norm for a in meta["aliases"]) and alias_match is None:
+                alias_match = f
+            if schema_canonical and norm_key(f.stem) == norm_key(schema_canonical) and alias_match is None:
+                alias_match = f
+
+    hit = exact_match or norm_match or alias_match
+    matched_by = "exact" if exact_match else ("normalized_name" if norm_match else ("alias_or_schema" if alias_match else None))
+    out = {
+        "candidate": cand,
+        "exists": hit is not None,
+        "matched_by": matched_by,
+        "canonical": hit.stem if hit else (schema_canonical or cand),
+        "path": f"wiki/entities/{hit.name}" if hit else None,
+        "schema_group_canonical": schema_canonical,
+    }
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_distill_triggers(args) -> int:
+    kb_root = Path(args.kb_root).resolve()
+    wiki = kb_root / "wiki"
+    topics_dir = wiki / "topics"
+    sources_dir = wiki / "sources"
+    threshold = args.threshold
+
+    # Map source stems -> created/date prefix & links
+    source_dates = {}
+    link_to_sources = defaultdict(list)
+    for sf in sources_dir.glob("*.md"):
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})", sf.stem)
+        sdate = m.group(1) if m else "0000-00-00"
+        source_dates[sf.stem] = sdate
+        txt = read_text(sf)
+        for raw_link in re.findall(r"(?<!!)\[\[([^\]]+)\]\]", txt):
+            t = raw_link.split("|")[0].split("#")[0].strip().split("/")[-1]
+            if t.endswith(".md"):
+                t = t[:-3]
+            link_to_sources[t].append((sdate, sf.stem))
+
+    triggers = []
+    for tf in sorted(topics_dir.glob("*.md")):
+        meta = extract_summary_and_meta(tf)
+        t_upd = meta["updated"] or "0000-00-00"
+        clean_name = tf.stem.replace("主题-", "")
+        # Count sources referencing this topic or its matching entity after topic's updated date
+        cand_sources = {}
+        for key in {tf.stem, clean_name}:
+            for sdate, sname in link_to_sources.get(key, []):
+                if sdate > t_upd:
+                    cand_sources[sname] = sdate
+        if len(cand_sources) >= threshold:
+            triggers.append({
+                "topic": tf.stem,
+                "path": f"wiki/topics/{tf.name}",
+                "last_updated": t_upd,
+                "newer_linked_sources": len(cand_sources),
+                "latest_source_date": max(cand_sources.values()),
+            })
+
+    triggers.sort(key=lambda x: -x["newer_linked_sources"])
+    print(json.dumps({"threshold": threshold, "triggers": triggers}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_archive_log(args) -> int:
+    kb_root = Path(args.kb_root).resolve()
+    log_path = kb_root / "log.md"
+    if not log_path.exists():
+        print("ERROR: log.md not found", file=sys.stderr)
+        return 1
+
+    eol = detect_eol(kb_root)
+    txt = read_text(log_path)
+    lines = txt.splitlines()
+
+    # Split into header + entries starting with "## YYYY-MM-DD"
+    header = []
+    entries = []
+    cur = None
+    for line in lines:
+        m = re.match(r"^##\s+(\d{4}-\d{2}-\d{2})\b", line)
+        if m:
+            if cur is not None:
+                entries.append(cur)
+            cur = {"date": m.group(1), "lines": [line]}
+        else:
+            if cur is None:
+                header.append(line)
+            else:
+                cur["lines"].append(line)
+    if cur is not None:
+        entries.append(cur)
+
+    if not entries:
+        print(json.dumps({"archived": 0, "kept": 0}))
+        return 0
+
+    latest_dt = max(e["date"] for e in entries)
+    ly, lm, _ = [int(x) for x in latest_dt.split("-")]
+    # Compute cutoff YYYY-MM (keep_months inclusive)
+    total_m = ly * 12 + (lm - 1) - (args.keep_months - 1)
+    cy, cm = divmod(total_m, 12)
+    cutoff = f"{cy:04d}-{cm + 1:02d}-01"
+
+    keep = [e for e in entries if e["date"] >= cutoff]
+    archive = [e for e in entries if e["date"] < cutoff]
+
+    if not archive:
+        print(json.dumps({"archived": 0, "kept": len(keep), "cutoff": cutoff}))
+        return 0
+
+    logs_dir = kb_root / "logs"
+    logs_dir.mkdir(exist_ok=True)
+    by_q = defaultdict(list)
+    for e in archive:
+        by_q[quarter_of(e["date"])].append(e)
+
+    written_quarters = []
+    for q, q_entries in sorted(by_q.items()):
+        q_file = logs_dir / f"log-{q}.md"
+        existing = read_text(q_file).strip() if q_file.exists() else f"# 操作日志归档（{q}）"
+        block = "\n".join("\n".join(e["lines"]) for e in q_entries)
+        atomic_write(q_file, existing + "\n\n" + block + "\n", eol)
+        written_quarters.append(f"logs/log-{q}.md")
+
+    new_root = [
+        "# 操作日志",
+        "",
+        f"> 仅保留 {cutoff} 起的近期日志；历史归档见 `logs/`（{', '.join(written_quarters)}）",
+        "",
+        "---",
+        "",
+    ]
+    for e in keep:
+        new_root.extend(e["lines"])
+    atomic_write(log_path, "\n".join(new_root) + "\n", eol)
+
+    print(json.dumps({
+        "cutoff": cutoff,
+        "archived_entries": len(archive),
+        "kept_entries": len(keep),
+        "archive_files": written_quarters,
+        "new_log_bytes": log_path.stat().st_size,
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_clean_inbox(args) -> int:
+    kb_root = Path(args.kb_root).resolve()
+    inbox = kb_root / "inbox"
+    raw = kb_root / "raw"
+    if not inbox.exists():
+        print(json.dumps({"removed": 0, "kept": []}))
+        return 0
+
+    raw_names = {p.name for p in raw.rglob("*") if p.is_file()} if raw.exists() else set()
+    to_remove = []
+    kept = []
+    for p in sorted(inbox.rglob("*")):
+        if not p.is_file() or p.name == ".DS_Store":
+            continue
+        base2 = re.sub(r" 2(\.[^.]+)$", r"\1", p.name)
+        is_sync_meta = p.name.startswith("同步助手_") and p.suffix == ".md" and p.stat().st_size < 600
+        if p.name in raw_names or (base2 != p.name and base2 in raw_names) or is_sync_meta:
+            to_remove.append(p)
+        else:
+            kept.append(str(p.relative_to(kb_root)))
+
+    if args.apply:
+        for p in to_remove:
+            p.unlink()
+        for d in sorted(inbox.rglob("*"), key=lambda x: len(x.parts), reverse=True):
+            if d.is_dir():
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
+
+    print(json.dumps({
+        "applied": bool(args.apply),
+        "removable_count": len(to_remove),
+        "kept_count": len(kept),
+        "kept_files": kept[:30],
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="llm-wiki 大规模知识库治理 CLI")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p1 = sub.add_parser("rebuild-index", help="重建轻量根 index.md 与 wiki/indexes/ 分卷索引并刷新 overview.md")
+    p1.add_argument("kb_root")
+    p1.set_defaults(func=cmd_rebuild_index)
+
+    p2 = sub.add_parser("check-entity", help="新建实体前归一化查重与别名表核对")
+    p2.add_argument("kb_root")
+    p2.add_argument("name")
+    p2.set_defaults(func=cmd_check_entity)
+
+    p3 = sub.add_parser("distill-triggers", help="扫描需要周期蒸馏的高活跃主题页")
+    p3.add_argument("kb_root")
+    p3.add_argument("--threshold", type=int, default=15)
+    p3.set_defaults(func=cmd_distill_triggers)
+
+    p4 = sub.add_parser("archive-log", help="按季度归档早期 log.md")
+    p4.add_argument("kb_root")
+    p4.add_argument("--keep-months", type=int, default=2)
+    p4.set_defaults(func=cmd_archive_log)
+
+    p5 = sub.add_parser("clean-inbox", help="检查或清理 inbox/ 中已入库 raw/ 的重复文件")
+    p5.add_argument("kb_root")
+    p5.add_argument("--apply", action="store_true")
+    p5.set_defaults(func=cmd_clean_inbox)
+
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

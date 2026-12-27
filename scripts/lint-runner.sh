@@ -101,7 +101,8 @@ const orphanPages = report.inventory.lintSources
   .filter((item) => !incoming.has(item))
   .sort();
 
-const indexOccurrences = report.occurrences.filter((item) => item.source_path === "index.md");
+const isIndexPath = (p) => p === "index.md" || p.startsWith("wiki/indexes/");
+const indexOccurrences = report.occurrences.filter((item) => isIndexPath(item.source_path));
 const indexResolvedTargetPaths = Array.from(new Set(indexOccurrences
   .filter((item) => item.resolution && item.resolution.status === "resolved")
   .map((item) => item.resolution.target_path)))
