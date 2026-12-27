@@ -85,6 +85,8 @@ def extract_summary_and_meta(path: Path) -> dict:
             break
     if len(quote) > 88:
         quote = quote[:85] + "..."
+    # 剥离反引号与方括号，避免摘要片段破坏索引页的 Markdown/双链解析
+    quote = quote.replace("`", "'").replace("[[", "").replace("]]", "")
 
     links = re.findall(r"(?<!!)\[\[([^\]]+)\]\]", txt)
     return {
@@ -204,7 +206,7 @@ def cmd_rebuild_index(args) -> int:
             for f in by_month[mon]:
                 qtxt = meta_cache.get(f, {}).get("quote", "")
                 suffix = f" — {qtxt}" if qtxt else ""
-                lines.append(f"- [[wiki/sources/{f.stem}|{f.stem}]]{suffix}")
+                lines.append(f"- [[wiki/sources/{f.name}|{f.stem}]]{suffix}")
             lines.append("")
         atomic_write(indexes_dir / shard_name, "\n".join(lines), eol)
 
@@ -228,7 +230,7 @@ def cmd_rebuild_index(args) -> int:
         qtxt = meta_cache.get(f, {}).get("quote", "")
         deg = in_deg[f.stem]
         suffix = f" — {qtxt}" if qtxt else ""
-        core_lines.append(f"- [[wiki/entities/{f.stem}|{f.stem}]]（{deg}链）{suffix}")
+        core_lines.append(f"- [[wiki/entities/{f.name}|{f.stem}]]（{deg}链）{suffix}")
     atomic_write(indexes_dir / "entities-core.md", "\n".join(core_lines) + "\n", eol)
 
     lt_lines = [
@@ -240,7 +242,7 @@ def cmd_rebuild_index(args) -> int:
     for f in longtail_entities:
         qtxt = meta_cache.get(f, {}).get("quote", "")
         suffix = f" — {qtxt}" if qtxt else ""
-        lt_lines.append(f"- [[wiki/entities/{f.stem}|{f.stem}]]{suffix}")
+        lt_lines.append(f"- [[wiki/entities/{f.name}|{f.stem}]]{suffix}")
     atomic_write(indexes_dir / "entities-longtail.md", "\n".join(lt_lines) + "\n", eol)
 
     # 3. Build lightweight root index.md (< 20 KB) keeping standard section headings
@@ -264,56 +266,56 @@ def cmd_rebuild_index(args) -> int:
         "",
         "## 分卷明细索引",
         "",
-        f"- [[wiki/indexes/entities-core|核心实体索引（{len(core_entities)} 个）]]",
-        f"- [[wiki/indexes/entities-longtail|长尾实体索引（{len(longtail_entities)} 个）]]",
+        f"- [[wiki/indexes/entities-core.md|核心实体索引（{len(core_entities)} 个）]]",
+        f"- [[wiki/indexes/entities-longtail.md|长尾实体索引（{len(longtail_entities)} 个）]]",
     ]
     for q, sname, cnt in source_shards:
-        idx_lines.append(f"- [[wiki/indexes/{sname[:-3]}|素材摘要 {q}（{cnt} 篇）]]")
+        idx_lines.append(f"- [[wiki/indexes/{sname}|素材摘要 {q}（{cnt} 篇）]]")
 
     idx_lines += ["", "## 综合分析", ""]
     for f in synthesis:
         qtxt = meta_cache.get(f, {}).get("quote", "")
         suffix = f" — {qtxt}" if qtxt else ""
-        idx_lines.append(f"- [[wiki/synthesis/{f.stem}|{f.stem}]]{suffix}")
+        idx_lines.append(f"- [[wiki/synthesis/{f.name}|{f.stem}]]{suffix}")
     if synthesis_sessions:
         idx_lines.append("")
         idx_lines.append("### 会话结晶")
         idx_lines.append("")
         for f in synthesis_sessions:
-            idx_lines.append(f"- [[wiki/synthesis/sessions/{f.stem}|{f.stem}]]")
+            idx_lines.append(f"- [[wiki/synthesis/sessions/{f.name}|{f.stem}]]")
 
     idx_lines += ["", "## 对比分析", ""]
     for f in comparisons:
         qtxt = meta_cache.get(f, {}).get("quote", "")
         suffix = f" — {qtxt}" if qtxt else ""
-        idx_lines.append(f"- [[wiki/comparisons/{f.stem}|{f.stem}]]{suffix}")
+        idx_lines.append(f"- [[wiki/comparisons/{f.name}|{f.stem}]]{suffix}")
 
     idx_lines += ["", "## 主题页", ""]
     for f in topics:
         qtxt = meta_cache.get(f, {}).get("quote", "")
         upd = meta_cache.get(f, {}).get("updated", "")
-        upd_tag = f" `{upd}`" if upd else ""
+        upd_tag = f" ({upd})" if upd else ""
         suffix = f" — {qtxt}" if qtxt else ""
-        idx_lines.append(f"- [[wiki/topics/{f.stem}|{f.stem}]]{upd_tag}{suffix}")
+        idx_lines.append(f"- [[wiki/topics/{f.name}|{f.stem}]]{upd_tag}{suffix}")
 
     idx_lines += ["", "## 实体页", "", "> 仅展示 Top 30 高连接核心实体，完整列表见上方「核心实体索引 / 长尾实体索引」", ""]
     for f in core_entities[:30]:
         qtxt = meta_cache.get(f, {}).get("quote", "")
         suffix = f" — {qtxt}" if qtxt else ""
-        idx_lines.append(f"- [[wiki/entities/{f.stem}|{f.stem}]]（{in_deg[f.stem]}链）{suffix}")
+        idx_lines.append(f"- [[wiki/entities/{f.name}|{f.stem}]]（{in_deg[f.stem]}链）{suffix}")
 
     idx_lines += ["", "## 素材摘要", "", "> 仅展示最新 25 篇素材，完整历史按季度分卷见上方「素材摘要分卷索引」", ""]
     recent_sources = sorted(sources, key=lambda x: x.stem, reverse=True)[:25]
     for f in recent_sources:
         qtxt = meta_cache.get(f, {}).get("quote", "")
         suffix = f" — {qtxt}" if qtxt else ""
-        idx_lines.append(f"- [[wiki/sources/{f.stem}|{f.stem}]]{suffix}")
+        idx_lines.append(f"- [[wiki/sources/{f.name}|{f.stem}]]{suffix}")
 
     idx_lines += ["", "## 问答记录", ""]
     for f in sorted(queries, key=lambda x: x.stem, reverse=True):
         qtxt = meta_cache.get(f, {}).get("quote", "")
         suffix = f" — {qtxt}" if qtxt else ""
-        idx_lines.append(f"- [[wiki/queries/{f.stem}|{f.stem}]]{suffix}")
+        idx_lines.append(f"- [[wiki/queries/{f.name}|{f.stem}]]{suffix}")
 
     root_idx_text = "\n".join(idx_lines) + "\n"
     atomic_write(kb_root / "index.md", root_idx_text, eol)
