@@ -10,8 +10,8 @@ const { parseWikilinks } = require("./wikilink-parser");
 const { validateRelativePath } = require("./review-records");
 
 const DEFAULT_LIMITS = Object.freeze({
-  maxFiles: 1500, maxEntries: 10000, maxDepth: 24, maxFileBytes: 2 * 1024 * 1024,
-  maxTotalBytes: 20 * 1024 * 1024, maxEvidence: 50, maxOutputChars: 64000,
+  maxFiles: 6000, maxEntries: 25000, maxDepth: 24, maxFileBytes: 2 * 1024 * 1024,
+  maxTotalBytes: 40 * 1024 * 1024, maxEvidence: 50, maxOutputChars: 64000,
   maxPerFile: 3, maxExcerptLines: 16, maxMetadataBytes: 64 * 1024 * 1024
 });
 const MAX_PACKET_BYTES = 2 * 1024 * 1024;
@@ -211,6 +211,7 @@ function scan(root, mode, limits, coverage, selectedPaths) {
         if (stopped) break;
         if (item.name.startsWith(".") || item.name === "node_modules") continue;
         const child = `${relative}/${item.name}`;
+        if (mode === "wiki" && child === "wiki/indexes") continue;
         try { validateRelativePath(child); } catch { warn("unsafe_path"); continue; }
         if (item.isSymbolicLink()) { warn("symlink_refused", child); continue; }
         if (item.isDirectory()) walk(child, depth + 1);
