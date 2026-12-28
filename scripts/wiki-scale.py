@@ -187,21 +187,36 @@ def owned_shard(path, data):
     return text == generated(path.name, body.partition(NAV_END)[0], "\n")
 
 
-def publish_index(root, lines, shards, eol, previous):
+def legacy_auto_shard(data):
+    if not data:
+        return False
+    head = "\n".join(data.decode("utf-8", errors="ignore").replace("\r\n", "\n").splitlines()[:5])
+    return "> 自动生成：" in head and "[[index.md|知识库总导航]]" in head
+
+
+def publish_index(root, lines, shards, eol, previous, adopt_legacy=False):
     directory = root / "wiki/indexes"
     kb_archive.absolute_safe(directory).mkdir(exist_ok=True)
-    before, old, after = split_navigation((previous or b"").decode("utf-8"))
+    prev_text = (previous or b"").decode("utf-8")
+    if adopt_legacy and NAV_START not in prev_text and NAV_END not in prev_text:
+        if prev_text.lstrip().startswith("# 知识库索引（分层导航）") and "<!-- review-target:" not in prev_text:
+            before, old, after = "", "", ""
+        else:
+            kb_archive.fail("legacy_navigation_unrecognized")
+    else:
+        before, old, after = split_navigation(prev_text)
     retained = before + after
     existing = set(re.findall(r"\[\[(wiki/[^\]|#]+?\.md)(?=[|#\]])", retained))
     review_targets = set(re.findall(r"<!-- review-target:([0-9a-f]{24}) -->", retained))
     planned = {}
-    # v3.8.0 shards have no ownership proof. Never overwrite unknown files.
+    # v3.8.0 shards have no ownership proof. Never overwrite unknown files unless explicitly adopting legacy shards.
     names = {}
     for name, body in shards.items():
         for candidate in (name, "scale-" + name):
             path = directory / candidate
             data = snapshot(path)
-            if data is None or owned_shard(path, data):
+            adoptable = adopt_legacy and candidate == name and legacy_auto_shard(data)
+            if data is None or owned_shard(path, data) or adoptable:
                 names["wiki/indexes/" + name] = "wiki/indexes/" + candidate
                 planned[path] = (data, generated(candidate, body, eol).encode("utf-8"))
                 break
@@ -426,7 +441,7 @@ def cmd_rebuild_index(args) -> int:
         for pat, rep in replacements:
             new_ov = re.sub(pat, rep, new_ov)
 
-    index_bytes = publish_index(kb_root, idx_lines, shards, eol, previous)
+    index_bytes = publish_index(kb_root, idx_lines, shards, eol, previous, adopt_legacy=getattr(args, "adopt_legacy", False))
     if ov_bytes is not None:
         replace_bytes(ov, ov_bytes, new_ov.encode("utf-8"))
 
@@ -555,8 +570,12 @@ def split_log(text):
             continue
         match = re.match(r"^##[ \t]+([0-9]{4}-[0-9]{2}-[0-9]{2})\b", line)
         if match:
+            try:
+                day = date.fromisoformat(match.group(1))
+            except ValueError:
+                continue
             marked = i > 0 and re.fullmatch(r"<!-- review-adopt:[^>\r\n]+ -->\s*", lines[i-1])
-            starts.append((i-1 if marked else i, date.fromisoformat(match.group(1))))
+            starts.append((i-1 if marked else i, day))
     if not starts:
         return text, []
     ends = [start for start, _ in starts[1:]] + [len(lines)]
@@ -695,6 +714,11 @@ def cmd_clean_inbox(args) -> int:
         removable = approved
 
     if args.apply and removable:
+        # Preflight-verify every candidate before moving any file to minimize partial moves.
+        for item in removable:
+            expected = (item["size"], item["sha256"])
+            if any(fingerprint(root, item[key]) != expected for key in ("source", "raw")):
+                kb_archive.fail("source_changed")
         trash = root / ".wiki-trash"
         trash.mkdir(exist_ok=True)
         kb_archive.checked(root, ".wiki-trash")
@@ -707,6 +731,17 @@ def cmd_clean_inbox(args) -> int:
             target.parent.mkdir(parents=True, exist_ok=True)
             kb_archive.checked(root, item["source"]).rename(target)
             item["quarantine"] = target.relative_to(root).as_posix()
+        # Prune completely empty subdirectories left under inbox/ (never follow symlinks or touch inbox/ root).
+        inbox_root = root / "inbox"
+        if inbox_root.exists() and not kb_archive.linked(inbox_root.lstat()):
+            for parent, dirs, _ in os.walk(inbox_root, topdown=False):
+                for name in dirs:
+                    sub = Path(parent) / name
+                    try:
+                        if not kb_archive.linked(sub.lstat()):
+                            sub.rmdir()
+                    except OSError:
+                        pass
 
     print(json.dumps({
         "applied": args.apply, "removable_count": len(removable), "removable": removable,
@@ -738,6 +773,7 @@ def main() -> int:
 
     p1 = sub.add_parser("rebuild-index", help="重建轻量根 index.md 与 wiki/indexes/ 分卷索引并刷新 overview.md")
     p1.add_argument("kb_root")
+    p1.add_argument("--adopt-legacy", action="store_true", help="显式将 v3.7.1/v3.8.0 无校验标记的分层索引平滑升级为 v3.8.1 托管格式")
     p1.set_defaults(func=cmd_rebuild_index)
 
     p2 = sub.add_parser("check-entity", help="新建实体前归一化查重与别名表核对")

@@ -247,3 +247,42 @@ test("quarterly rotation keeps preamble bytes and attaches Review markers to the
   assert.equal(f.read("logs/log-2020-Q2.md"), spring);
   assert.equal(f.read("log.md"), log);
 });
+
+test("clean-inbox prunes emptied inbox directories and archive-log ignores invalid calendar dates", (t) => {
+  const f = fixture(t, {
+    "raw/articles/same.md": "identical\n",
+    "inbox/2026-12-01/nested/same.md": "identical\n",
+    "inbox/2026-12-02/keep.md": "different\n",
+    "log.md": "# Log\n\n## 2026-02-30 typo | not a real date\nignored typo\n\n## 2020-05-01 ingest | old\nold\n\n## 2026-12-10 ingest | recent\nrecent\n",
+  });
+  const res = f.scale("clean-inbox", "--apply");
+  assert.equal(res.removable_count, 1);
+  assert.equal(fs.existsSync(f.at("inbox/2026-12-01")), false, "empty date dir should be pruned");
+  assert.equal(fs.existsSync(f.at("inbox/2026-12-02/keep.md")), true);
+
+  const rot = f.scale("archive-log");
+  assert.equal(rot.archived_entries, 1);
+  assert.ok(f.read("log.md").includes("2026-02-30 typo"), "invalid calendar heading stays safely in preamble");
+  assert.ok(f.read("logs/log-2020-Q2.md").includes("2020-05-01"));
+});
+
+test("rebuild-index --adopt-legacy migrates unmarked v3.8.0 shards in place while rejecting handwritten index", (t) => {
+  const legacyIndex = "# 知识库索引（分层导航）\n\n## 概览\n\n- 素材总数：1\n";
+  const legacyShard = "# 核心实体分卷索引（入链 ≥ 5）\n\n> 自动生成：2026-12-27 | 共 0 个核心实体 | 返回 [[index.md|知识库总导航]]\n";
+  const f = fixture(t, {
+    "index.md": legacyIndex,
+    "wiki/indexes/entities-core.md": legacyShard,
+    "wiki/sources/2026-12-20-demo.md": "# Demo\n",
+  });
+  f.scale("rebuild-index", "--adopt-legacy");
+  const idx = f.read("index.md");
+  assert.equal((idx.match(/知识库索引（分层导航）/g) || []).length, 1);
+  assert.ok(idx.includes("<!-- llm-wiki:scale "));
+  assert.equal(fs.existsSync(f.at("wiki/indexes/scale-entities-core.md")), false, "legacy shard upgraded in place");
+  assert.ok(f.read("wiki/indexes/entities-core.md").includes("<!-- llm-wiki:scale "));
+
+  const f2 = fixture(t, { "index.md": "# My Handwritten Index\n" });
+  const refused = f2.run("scale", "rebuild-index", f2.root, "--adopt-legacy");
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /legacy_navigation_unrecognized/);
+});

@@ -32,7 +32,7 @@ If user-created application folders exist (question banks, student records, etc.
 1. Answer topic-related questions from this base's pages, never from model memory — specific facts are easy to get wrong.
 2. **Never whole-read an oversized `index.md`**: shard large indexes via `wiki-scale.py rebuild-index` and query through `query-cli.js search`.
 3. **2-Source entity threshold & canonical path wikilinks**: do not create entity pages for one-off phrases; run `wiki-scale.py check-entity` before creating new entities, and prefer canonical relative path links (`[[wiki/entities/Name.md|Name]]`).
-4. Respect confidence labels when ingesting (EXTRACTED / INFERRED / AMBIGUOUS / UNVERIFIED), and keep derived graph artifacts (`wiki/graph-data.json`, `wiki/knowledge-graph.html`, `wiki/graph-warnings.json`) out of Git.
+4. Respect confidence labels when ingesting (EXTRACTED / INFERRED / AMBIGUOUS / UNVERIFIED), and keep derived graph artifacts and quarantine (`wiki/graph-data.json`, `wiki/knowledge-graph.html`, `wiki/graph-warnings.json`, `.wiki-trash/`) out of Git.
 5. Route operations through the llm-wiki skill workflows (init / ingest / batch-ingest / query / digest / lint / status / graph / scale).
 
 ## Maintaining this file

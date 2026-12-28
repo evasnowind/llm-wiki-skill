@@ -176,7 +176,7 @@ def permitted(value, directory=False):
 def transient(value):
     parts = value.split("/")
     own_temporary = value.startswith(".wiki-review/") and re.search(r"\.json\.tmp-[a-f0-9]{20,24}$", value)
-    scale_temporary = re.fullmatch(r"wiki/(?:indexes/)?\.wiki-scale-[a-z0-9_]{8}\.tmp", value)
+    scale_temporary = re.fullmatch(r"(?:(?:wiki|wiki/indexes|logs)/)?\.wiki-scale-[a-zA-Z0-9_-]+\.tmp", value)
     return value in (LOCK, GUARD) or bool(own_temporary or scale_temporary) or any(
         part in {".git", ".obsidian", "node_modules", ".wiki-tmp", "__pycache__", ".DS_Store"} for part in parts)
 
