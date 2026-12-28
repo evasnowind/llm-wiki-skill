@@ -9,15 +9,15 @@
 ## 标准四阶段流水线
 
 ### Phase 1：勘察与去重
-1. 先检查 `inbox/` 中的待处理文件，排除 `同步助手_*.md` 空元数据与 macOS ` 2.md` 重复副本：
+1. 预览 `inbox/` 中有相同原件的文件。`同步助手_*.md` 和 ` 2.md` 也必须核对内容，不能仅凭文件名排除。
    ```bash
    python3 "${SKILL_DIR}/scripts/wiki-scale.py" clean-inbox "${WIKI_PATH}"
    ```
 2. 对剩余新文件做正文指纹去重（比对 `raw/articles/` 已有正文），避免标题相似假阳性误杀，也避免真重复建页。
 
-### Phase 2：原子搬运与图片重写
-1. 将新增文章移入 `raw/articles/<日期>/`，对应图片移入 `raw/articles/<日期>/images/`，图片引用统一改写为 `![[raw/articles/<日期>/images/<文件名>]]`。
-2. 独立核验：`inbox/` 残留引用 = 0、断图 = 0。
+### Phase 2：保留原件与图片引用
+1. 将新增文章与图片按原始字节复制到 `raw/articles/<日期>/`，保留相对目录。若同名文件内容不同，使用独立子目录，保留两份。图片链接仅在生成的摘要页中按库内路径改写。
+2. 验证原件与副本一致，确认摘要页不依赖 `inbox/` 且图片可用。保留收件箱原件，直至用户选择清理。
 
 ### Phase 3：分级建页与本体卫生守卫
 1. **分级处理**：
@@ -35,15 +35,13 @@
    - `tags` 严格从 `.wiki-schema.md` 的受控一级标签表中选取 2–4 个。
 
 ### Phase 4：收尾、清理与增量门禁
-1. 更新 `.wiki-cache.json` 与 `log.md`。
-2. 重建分层索引并自动刷新 `wiki/overview.md` 实测计数：
+1. 按 [ingest 指南](ingest.md) 更新摘要页、缓存、索引入口和日志。
+2. 需要重建分卷时才运行 `python3 "${SKILL_DIR}/scripts/wiki-scale.py" rebuild-index "${WIKI_PATH}"`。保留生成区域之外的手写导航和 Review 标记。
+3. 默认只预览重复副本，报告 `source`、`raw`、`size` 和 `sha256`。
    ```bash
-   python3 "${SKILL_DIR}/scripts/wiki-scale.py" rebuild-index "${WIKI_PATH}"
+   python3 "${SKILL_DIR}/scripts/wiki-scale.py" clean-inbox "${WIKI_PATH}"
    ```
-3. 清理 `inbox/` 中已确认入库的文件：
-   ```bash
-   python3 "${SKILL_DIR}/scripts/wiki-scale.py" clean-inbox "${WIKI_PATH}" --apply
-   ```
+   用户要求清理时，将预览 JSON 保存在库外，`removable` 只保留选中的条目，追加参数 `--apply --plan "<预览文件>"` 执行。若文件有变化，先重新预览。执行结果中的 `quarantine` 指向隔离副本，恢复时核对摘要并移回空闲的 `source` 路径。
 4. 检查是否有主题触发周期蒸馏阈值：
    ```bash
    python3 "${SKILL_DIR}/scripts/wiki-scale.py" distill-triggers "${WIKI_PATH}" --threshold 15

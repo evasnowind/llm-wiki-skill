@@ -9,7 +9,7 @@ description: |
   消化、查询、健康检查等操作。不要在用户只是要求"总结这篇文章"时触发——必须是明确的
   知识库相关意图。
 metadata:
-  version: "3.8.0"
+  version: "3.8.1"
   author: sdyckjq-lab
   hermes:
     tags:
@@ -109,10 +109,10 @@ metadata:
 
 面向 `inbox/` 外部只读文章的双轨流水线详见 [batch-ingest.md](scripts/skill-workflows/batch-ingest.md)。通用步骤：
 1. **确认知识库路径**（通用前置检查）。
-2. **列出所有可处理文件**（`.md`、`.txt`、`.pdf`、`.html`，忽略隐藏目录与同步空元数据）。
+2. **列出所有可处理文件**（`.md`、`.txt`、`.pdf`、`.html`，跳过隐藏目录与核实为空的同步元数据）。
 3. **展示文件列表**并确认范围。
 4. 逐个处理：**每个文件先 `cache check`**，命中跳过，每 5 个暂停汇报。
-5. 完成后重建分层索引（`wiki-scale.py rebuild-index`）、清理已入库 `inbox/` 并汇总：`已跳过 N 个（无变化），处理 M 个（新增/更新）`。
+5. 默认只预览 `clean-inbox`，按需重建分卷。汇总 `已跳过 N 个（无变化），处理 M 个（新增/更新）`。
 
 ---
 
@@ -192,8 +192,10 @@ metadata:
 ## 工作流 15：大规模知识库治理（scale）
 
 使用 `python3 "${SKILL_DIR}/scripts/wiki-scale.py"`（或统一入口 `node "${SKILL_DIR}/scripts/llm-wiki.js" scale`）：
-- `rebuild-index`：生成轻量根 `index.md` + `wiki/indexes/` 分卷并刷新 `wiki/overview.md` 实测计数
+- `rebuild-index <kb_root>` 只替换带校验标记的导航区块和分卷，保留已有手写内容、Review 标记及未托管分卷，并刷新 `wiki/overview.md` 计数。
 - `check-entity <name>`：归一化文件名 + 实体 `aliases` + `.wiki-schema.md` 别名表联合查重
 - `distill-triggers [--threshold 15]`：扫描长期未更新的高活跃 Topic 提醒蒸馏
-- `archive-log [--keep-months 2]`：按季度归档早期 `log.md` 到 `logs/log-YYYY-QN.md`
-- `clean-inbox [--apply]`：安全清理已入库 `raw/` 的 `inbox/` 重复副本
+- `archive-log <kb_root> [--keep-months 2]` 按最新记录月份保留近期日志，其余写入 `logs/log-YYYY-QN.md`。季度文件包含在 [ZIP 归档](scripts/skill-workflows/archive.md)中。
+- `clean-inbox <kb_root>` 默认只预览与 `raw/` 大小、SHA-256 均相同的副本。`--apply` 隔离当前全部匹配项，指定 `--apply --plan <预览.json>` 仅隔离清单内复核通过的副本。按输出的 `quarantine` 和 `source` 可从 `.wiki-trash/` 恢复。隔离区不随 ZIP 备份。
+
+上述写操作与 Review 共用锁。若发布未完成，先按 [Review 指南](scripts/skill-workflows/review.md) 执行 `recover`，再重试。

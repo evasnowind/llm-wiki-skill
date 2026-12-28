@@ -24,7 +24,13 @@
 - Chrome 提示（仅 `adapter_name=baoyu-url-to-markdown`）：即使 `detail` 提示未检测到 9222 端口，仍直接继续执行；仅当需登录态且提取失败时提示用户运行 `open -na "Google Chrome" --args --remote-debugging-port=9222`。
 - 提取后统一运行 `bash ${SKILL_DIR}/scripts/adapter-state.sh classify-run <source_id> <exit_code> <output_path>` 生成回退提示，不手写第二套文案。
 
-## 3. 图片检测与追踪
+## 3. 缓存核对、图片检测与追踪
+
+对每份原始素材先执行 `bash "${SKILL_DIR}/scripts/cache.sh" check "<raw 文件路径>"`。
+
+- `HIT` 或 `HIT(repaired)` 表示可以复用摘要页，跳过重复写入。
+- `MISS:no_entry` 时首次处理，`MISS:hash_changed` 时按更新处理，`MISS:no_source` 时补建丢失的摘要页。
+- `MISS:repaired_needs_verify` 表示同名页面的来源尚未核实。核对 `source_path` 后再决定复用或另建，保留原页面。
 
 保存原始素材到 `raw/` 后，若正文含 `![`、`<img` 或 `.png/.jpg/.gif/.svg` 引用，提醒用户注意图床失效，并在 source 页 frontmatter 记录：
 
@@ -59,6 +65,10 @@ image_paths:
   - 建页前先跑 `python3 ${SKILL_DIR}/scripts/wiki-scale.py check-entity "${WIKI_PATH}" "<候选名>"`，命中既有实体或别名则直接复用并补 `sources`/`aliases`；
   - `tags` 严格从 `.wiki-schema.md` 受控一级标签表中选取 2–4 个；新链接使用库内相对路径 `[[wiki/entities/规范名.md|规范名]]`。
 - **简化处理**（≤ 1000 字或一次性热点）：生成简化摘要页、提取 1–3 个概念（已有则追加，无则标 `[待创建: [[概念名]]]`），跳过主题页和 overview 更新。
+
+## 6. 收尾
+
+摘要页写入成功后，更新 `index.md` 中对应的入口并在 `log.md` 追加本次处理记录。保留手写内容和 Review 标记，在自动生成区块外编辑。`create-source-page.sh` 已更新缓存，无需再次写入。
 
 ### 完整处理输出模板（zh）
 
