@@ -2,8 +2,23 @@ name: browser-main-flows
 
 on:
   pull_request:
+    paths:
+      - 'workbench/**'
+      - 'packages/**'
+      - 'tests/browser/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/browser-main-flows.yml'
   push:
     branches: [main]
+    paths:
+      - 'workbench/**'
+      - 'packages/**'
+      - 'tests/browser/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/browser-main-flows.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read

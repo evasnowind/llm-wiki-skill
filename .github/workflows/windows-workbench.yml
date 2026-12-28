@@ -2,8 +2,20 @@ name: windows-workbench
 
 on:
   pull_request:
+    paths:
+      - 'workbench/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/windows-workbench.yml'
   push:
     branches: [main, 'codex/**']
+    paths:
+      - 'workbench/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/windows-workbench.yml'
   workflow_dispatch:
 
 permissions:

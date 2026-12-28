@@ -1,5 +1,25 @@
 # Changelog
 
+## v3.8.0 (2026-12-27)
+
+### 新增
+
+- 新增统一零依赖 CLI 入口 `scripts/llm-wiki.js`，收纳 `search / verify / review / markdown / freshness / scale / archive / lint / graph` 全部子命令。
+- 新增 `tests/js/skill-scale.test.js` 并接入三平台 CI（`tests/run-skill-workflows.js`），覆盖中文自然语言分词检索、`aliases` 排序、分层索引、`lint-runner.sh` 联动与统一 CLI。
+- 将 `SKILL.md` 中的重型工作流模板（`ingest`、`digest`、`lint`、`graph`）按渐进式披露拆分至 `scripts/skill-workflows/`，主 `SKILL.md` 体积精简 ~80%（58 KB → 14 KB）。
+
+### 修复
+
+- 修复 `platforms/claude/companions/llm-wiki-upgrade/SKILL.md` 升级源硬编码原版仓库导致覆盖 Fork 的风险，默认指向 `evasnowind/llm-wiki-skill`（支持 `LLM_WIKI_REPO_URL` 覆盖）。
+- 修复 `scripts/lib/skill-retrieval.js` 中文自然语言无空格问句漏召回问题（引入 Node 原生 `Intl.Segmenter("zh")` 切词）并将 frontmatter `aliases` 纳入检索排序。
+- 修复 `scripts/lint-runner.sh --json` 在大库输出 >64 KB 经管道传递时被 `process.exit(0)` 截断的问题。
+- 修复 `scripts/hook-session-start.sh` 路径优先级（改为当前目录 `.wiki-schema.md` 优先于 `~/.llm-wiki-path`，与 `SKILL.md` 对齐）并提示优先查阅 `AGENTS.md` / `wiki/overview.md` 与 `query-cli.js`。
+
+### 改进
+
+- 升级 `templates/entity-template.md`、`templates/schema-template.md`、`templates/agents-md-template.md`（含英文版）对齐 v3.8 大库规范（`aliases`、2-Source 实体建页门槛、受控一级标签、分层索引与派生图谱边界）。
+- `browser-main-flows.yml` 与 `windows-workbench.yml` 补充 `paths:` 过滤，聚焦 Skill-first 主线并降低纯 Skill 迭代的 CI 负担。
+
 ## v3.7.1 (2026-12-27)
 
 ### 新增

@@ -9,7 +9,7 @@ description: |
   消化、查询、健康检查等操作。不要在用户只是要求"总结这篇文章"时触发——必须是明确的
   知识库相关意图。
 metadata:
-  version: "3.7.1"
+  version: "3.8.0"
   author: sdyckjq-lab
   hermes:
     tags:
