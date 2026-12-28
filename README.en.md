@@ -21,7 +21,7 @@ Turn scattered information into a growing, interconnected knowledge base
 > [!NOTE]
 > **Project Status (v3.8.1)**
 >
-> Batch ingestion previews duplicates by default. Cleanup moves verified copies to a recovery folder. Index rebuilds preserve personal notes and Review markers. ZIP backups now include quarterly logs. If you previously rotated logs, [export a new archive](scripts/skill-workflows/archive.md) from a copy that still has `logs/`.
+> Version 3.8.1 fixes missing quarterly logs in ZIP backups. If you previously rotated logs, [export a new archive](scripts/skill-workflows/archive.md) from a copy that still has `logs/`.
 >
 > The local agent workbench in `workbench/` is preserved as-is as an **Experimental Prototype** from earlier exploration, and Tauri desktop packaging is discontinued. For everyday use, we recommend pairing the Skill directly with **Claude Code / Claude Cowork / Codex / OpenClaw / Hermes / Cursor + Obsidian** over plain local Markdown files.
 
@@ -83,6 +83,7 @@ The key difference: knowledge is **compiled once, maintained continuously** — 
 
 | | Feature | Description |
 |---|---|---|
+| 🛡️ | **Knowledge base protection** | Batch ingestion previews duplicates. Cleanup quarantines verified copies. Index rebuilds preserve personal notes and Review markers. ZIP backups include quarterly logs. |
 | 🗺️ | **Digital Landscape Graph** | Self-contained HTML with a three-column oriental editorial layout, draggable and zoomable canvas, minimap navigation, and readable side panels — all offline |
 | ✨ | **Graph Reading Polish** | Nodes separate map labels, index slips, and cinnabar annotations; the default view is lighter, hover previews stay available, and clicks show a summary before explicit reading |
 | 🎓 | **Local Reading Flow** | Community legend, focus filters, scoped search, the reader drawer, and the selection drawer stay connected to the visible graph; offline HTML keeps selected facts visible too |
