@@ -583,6 +583,19 @@ def cmd_clean_inbox(args) -> int:
         else:
             kept.append(source)
 
+    if args.plan:
+        # Restrict a fresh scan to the approved pairs; never follow paths from a plan.
+        plan = json.loads(Path(args.plan).read_text(encoding="utf-8-sig"))
+        approved = plan.get("removable") if isinstance(plan, dict) else None
+        if not isinstance(approved, list) or plan.get("applied") is not False:
+            kb_archive.fail("invalid_cleanup_plan")
+        current = {item["source"]: item for item in removable}
+        for item in approved:
+            if not isinstance(item, dict) or not isinstance(item.get("source"), str) or current.pop(item["source"], None) != item:
+                kb_archive.fail("stale_cleanup_plan")
+        kept.extend(current)
+        removable = approved
+
     if args.apply and removable:
         trash = root / ".wiki-trash"
         trash.mkdir(exist_ok=True)
@@ -630,9 +643,12 @@ def main() -> int:
     p5 = sub.add_parser("clean-inbox", help="检查或清理 inbox/ 中已入库 raw/ 的重复文件")
     p5.add_argument("kb_root")
     p5.add_argument("--apply", action="store_true")
+    p5.add_argument("--plan", help="只处理先前预览 JSON 中仍完全匹配的文件")
     p5.set_defaults(func=cmd_clean_inbox)
 
     args = parser.parse_args()
+    if getattr(args, "plan", None) is not None and (not args.apply or not args.plan):
+        parser.error("--plan requires --apply and a non-empty path")
     try:
         if getattr(args, "apply", False):
             with kb_archive.review_lock(Path(args.kb_root).resolve()):
