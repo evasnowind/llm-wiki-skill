@@ -162,3 +162,36 @@ test("scale refuses locked or pending publication before altering navigation, sh
   assert.deepEqual(review.recover(f.root).recovered.map(x => x.id), [item.id]);
   assert.ok(f.read("index.md").includes(item.id));
 });
+
+test("quarterly rotation keeps preamble bytes and attaches Review markers to the correct date on retry", (t) => {
+  const header = "# 日志\r\n用户前言   \r\n\r\n";
+  const old = "<!-- review-adopt:candidate-0123456789abcdef01234567 -->\r\n## 2019-12-03 research | old\r\n旧内容\r\n";
+  const f = fixture(t, {
+    "log.md": header + old + "## 2020-05-01 ingest | May\r\n五月记录\r\n",
+    "logs/log-2019-Q4.md": "# Older archive\r\n之前的记录  \r\n",
+  });
+  const item = stage(f, "New");
+  review.adopt(f.root, item.id);
+  const initial = f.read("log.md");
+  const current = initial.slice(initial.indexOf("<!-- review-adopt:" + item.id));
+  assert.ok(current.startsWith("<!-- review-adopt:"));
+  const result = f.scale("archive-log");
+  assert.equal(result.archived_entries, 2);
+  assert.ok(f.read("log.md").startsWith(header));
+  assert.ok(f.read("log.md").includes(current));
+  assert.ok(!f.read("log.md").includes("2019-12-03"));
+  assert.ok(!f.read("logs/log-2020-Q2.md").includes(item.id));
+  const winter = f.read("logs/log-2019-Q4.md");
+  assert.ok(winter.startsWith("# Older archive\r\n之前的记录  \r\n"));
+  assert.ok(winter.includes(old));
+  const spring = f.read("logs/log-2020-Q2.md");
+  const log = f.read("log.md");
+  // Replay from the state after the first quarter landed but before the root switch.
+  f.write("log.md", initial);
+  fs.unlinkSync(f.at("logs/log-2020-Q2.md"));
+  f.scale("archive-log");
+  f.scale("archive-log");
+  assert.equal(f.read("logs/log-2019-Q4.md"), winter);
+  assert.equal(f.read("logs/log-2020-Q2.md"), spring);
+  assert.equal(f.read("log.md"), log);
+});
