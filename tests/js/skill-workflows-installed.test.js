@@ -42,7 +42,9 @@ test("installed Skill freshness, lifecycle, Markdown updates and archive work wi
     for (const name of ["node_modules", "workbench", "packages/graph-engine/src", "packages/graph-engine/node_modules"]) {
       assert.equal(fs.existsSync(path.join(installed, name)), false, name);
     }
-    assert.ok(fs.existsSync(path.join(installed, "scripts/skill-workflows/query.md")));
+    for (const guide of ["query", "batch-ingest", "ingest", "lint", "archive"]) {
+      assert.ok(fs.existsSync(path.join(installed, "scripts/skill-workflows", guide + ".md")), guide);
+    }
     const cli = path.join(installed, "scripts/query-cli.js");
     const searched = spawnSync(process.execPath, [cli, "search", kb, "--mode", "raw", "--query", "Markdown", "--json"], {
       cwd: temp, env, encoding: "utf8", timeout: 10_000,
@@ -161,6 +163,22 @@ test("installed Skill freshness, lifecycle, Markdown updates and archive work wi
 
     const python = ["python3", "python"].find((cmd) => spawnSync(cmd, ["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)"], { encoding: "utf8" }).status === 0);
     assert.ok(python, "Python 3.8+ is required for archive integration");
+    const scale = (command) => {
+      const executable = path.join(installed, "scripts/llm-wiki.js");
+      const result = spawnSync(process.execPath, [executable, "scale", command, kb], {
+        cwd: temp, env, encoding: "utf8", timeout: 10_000,
+      });
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      return JSON.parse(result.stdout);
+    };
+    assert.equal(scale("clean-inbox").applied, false);
+    scale("rebuild-index");
+    const index = fs.readFileSync(path.join(kb, "index.md"), "utf8");
+    assert.equal(index.split(target).length - 1, 1);
+    assert.ok(index.includes(candidate.id));
+    fs.appendFileSync(path.join(kb, "log.md"), "\n## 2001-01-01 ingest | " + platform + "\n");
+    assert.equal(scale("archive-log").archived_entries, 1);
+
     const archiveCli = path.join(installed, "scripts/archive.py");
     const archive = (...args) => {
       const result = spawnSync(python, [archiveCli, ...args, "--json"], {
@@ -175,6 +193,9 @@ test("installed Skill freshness, lifecycle, Markdown updates and archive work wi
     const restored = path.join(temp, `${platform}-restored`);
     assert.equal(archive("restore", zipped, "--target", restored).cacheInvalidated, true);
     assert.deepEqual(fs.readFileSync(path.join(restored, "raw/notes/样本.md")), fs.readFileSync(path.join(kb, "raw/notes/样本.md")));
+    for (const file of ["log.md", "logs/log-2001-Q1.md", "index.md"]) {
+      assert.deepEqual(fs.readFileSync(path.join(restored, file)), fs.readFileSync(path.join(kb, file)), file);
+    }
     assert.deepEqual(fs.readFileSync(path.join(restored, target)), fs.readFileSync(path.join(kb, target)));
     assert.equal(reviewAt(restored, "show", "--id", issue.id).status, "resolved");
     assert.equal(reviewAt(restored, "show", "--id", draftA.id).status, "superseded");
