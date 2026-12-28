@@ -1,5 +1,7 @@
 ---
 tags: [实体]
+aliases: []
+type: entity
 created: {{DATE}}
 updated: {{DATE}}
 sources: []

@@ -23,15 +23,17 @@
 | `wiki/comparisons/` | 对比分析 | AI |
 | `wiki/synthesis/` | 综合分析与对话结晶 | AI |
 | `wiki/queries/` | 保存的查询结果 | AI |
+| `wiki/indexes/` | 分层明细索引（页面超过 200+ 后由 `wiki-scale.py` 自动分卷） | 脚本 |
 
 用户自建的应用层目录（题库、学生档案等）如有，请在本表下方自行补充。
 
 ## 铁律
 
 1. 回答本库主题相关的问题，必须基于本库页面，不要凭模型记忆——具体事实容易答错。
-2. 新页面用 `[[双向链接]]` 关联已有页面，并同步更新 `index.md` 和 `log.md`。
-3. 消化素材时遵守置信度标注（EXTRACTED / INFERRED / AMBIGUOUS / UNVERIFIED）。
-4. 消化、查询、深度报告、图谱等操作走 llm-wiki skill 的工作流（init / ingest / query / digest / lint / status / graph）。
+2. **禁止整读超大 `index.md`**：页面增多后使用 `wiki-scale.py rebuild-index` 分层索引，查询优先用 `query-cli.js search`（带中文分词与别名展开）。
+3. **实体 2-Source 门槛与路径双链**：单篇首次出现的非核心短语不建实体页；建页前先用 `wiki-scale.py check-entity` 查重；新写链接优先用库内相对路径（如 `[[wiki/entities/名称.md|名称]]`）防与 `raw/` 同名歧义。
+4. 消化素材时遵守置信度标注（EXTRACTED / INFERRED / AMBIGUOUS / UNVERIFIED），派生产物（`wiki/graph-data.json`、`wiki/knowledge-graph.html`、`wiki/graph-warnings.json`）建议列入 `.gitignore` 本地按需重建。
+5. 消化、查询、深度报告、图谱与规模维护走 llm-wiki skill 工作流（init / ingest / batch-ingest / query / digest / lint / status / graph / scale）。
 
 ## 维护本文件
 
