@@ -547,84 +547,93 @@ def cmd_distill_triggers(args) -> int:
     return 0
 
 
+def split_log(text):
+    """Keep exact line endings. A Review entry starts one line before its heading."""
+    lines = text.splitlines(keepends=True)
+    starts = []
+    fence = None
+    for i, line in enumerate(lines):
+        if fence:
+            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", line):
+                fence = None
+            continue
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = opening.group(1)
+            continue
+        match = re.match(r"^##[ \t]+([0-9]{4}-[0-9]{2}-[0-9]{2})\b", line)
+        if match:
+            marked = i > 0 and re.fullmatch(r"<!-- review-adopt:[^>\r\n]+ -->\s*", lines[i-1])
+            starts.append((i-1 if marked else i, date.fromisoformat(match.group(1))))
+    if not starts:
+        return text, []
+    ends = [start for start, _ in starts[1:]] + [len(lines)]
+    return "".join(lines[:starts[0][0]]), [
+        (day, "".join(lines[start:end])) for (start, day), end in zip(starts, ends)
+    ]
+
+
 def cmd_archive_log(args) -> int:
-    kb_root = Path(args.kb_root).resolve()
-    log_path = kb_root / "log.md"
-    if not log_path.exists():
-        print("ERROR: log.md not found", file=sys.stderr)
-        return 1
-
-    eol = detect_eol(kb_root)
-    txt = read_text(log_path)
-    lines = txt.splitlines()
-
-    # Split into header + entries starting with "## YYYY-MM-DD"
-    header = []
-    entries = []
-    cur = None
-    for line in lines:
-        m = re.match(r"^##\s+(\d{4}-\d{2}-\d{2})\b", line)
-        if m:
-            if cur is not None:
-                entries.append(cur)
-            cur = {"date": m.group(1), "lines": [line]}
-        else:
-            if cur is None:
-                header.append(line)
-            else:
-                cur["lines"].append(line)
-    if cur is not None:
-        entries.append(cur)
-
+    if args.keep_months < 1:
+        kb_archive.fail("invalid_keep_months")
+    root = Path(args.kb_root)
+    log_path = root / "log.md"
+    previous = snapshot(log_path)
+    if previous is None:
+        kb_archive.fail("missing_log")
+    header, entries = split_log(previous.decode("utf-8"))
     if not entries:
         print(json.dumps({"archived": 0, "kept": 0}))
         return 0
 
-    latest_dt = max(e["date"] for e in entries)
-    ly, lm, _ = [int(x) for x in latest_dt.split("-")]
-    # Compute cutoff YYYY-MM (keep_months inclusive)
-    total_m = ly * 12 + (lm - 1) - (args.keep_months - 1)
-    cy, cm = divmod(total_m, 12)
-    cutoff = f"{cy:04d}-{cm + 1:02d}-01"
-
-    keep = [e for e in entries if e["date"] >= cutoff]
-    archive = [e for e in entries if e["date"] < cutoff]
-
-    if not archive:
-        print(json.dumps({"archived": 0, "kept": len(keep), "cutoff": cutoff}))
+    latest = max(day for day, _ in entries)
+    year, month = divmod(latest.year * 12 + latest.month - args.keep_months, 12)
+    cutoff = date(year, month + 1, 1) if year > 0 else date.min
+    keep = []
+    by_quarter = defaultdict(list)
+    for day, content in entries:
+        if day >= cutoff:
+            keep.append(content)
+        else:
+            by_quarter[quarter_of(day.isoformat())].append(content)
+    if not by_quarter:
+        print(json.dumps({"archived": 0, "kept": len(keep), "cutoff": cutoff.isoformat()}))
         return 0
 
-    logs_dir = kb_root / "logs"
-    logs_dir.mkdir(exist_ok=True)
-    by_q = defaultdict(list)
-    for e in archive:
-        by_q[quarter_of(e["date"])].append(e)
+    kb_archive.absolute_safe(root / "logs").mkdir(exist_ok=True)
+    eol = "\r\n" if b"\r\n" in previous else "\n"
+    planned = {}
+    # A crash can leave a subset of the quarters published. A matching batch
+    # must already contain every original byte before we may trim log.md.
+    operation = kb_archive.digest(previous)
+    for quarter, blocks in sorted(by_quarter.items()):
+        relative = f"logs/log-{quarter}.md"
+        original = snapshot(root / relative)
+        prefix = original if original is not None else f"# 操作日志归档（{quarter}）{eol}".encode("utf-8")
+        marker = f"<!-- llm-wiki:archive-log:{operation}:{quarter} -->".encode("ascii")
+        batch = marker + eol.encode("ascii") + "".join(blocks).encode("utf-8")
+        if marker in prefix:
+            if batch not in prefix:
+                kb_archive.fail("archive_log_conflict")
+            updated = prefix
+        else:
+            updated = prefix + eol.encode("ascii") + batch
+        planned[relative] = (original, updated)
 
-    written_quarters = []
-    for q, q_entries in sorted(by_q.items()):
-        q_file = logs_dir / f"log-{q}.md"
-        existing = read_text(q_file).strip() if q_file.exists() else f"# 操作日志归档（{q}）"
-        block = "\n".join("\n".join(e["lines"]) for e in q_entries)
-        atomic_write(q_file, existing + "\n\n" + block + "\n", eol)
-        written_quarters.append(f"logs/log-{q}.md")
-
-    new_root = [
-        "# 操作日志",
-        "",
-        f"> 仅保留 {cutoff} 起的近期日志；历史归档见 `logs/`（{', '.join(written_quarters)}）",
-        "",
-        "---",
-        "",
-    ]
-    for e in keep:
-        new_root.extend(e["lines"])
-    atomic_write(log_path, "\n".join(new_root) + "\n", eol)
+    for relative, (original, updated) in planned.items():
+        replace_bytes(root / relative, original, updated)
+    for relative, (_, expected) in planned.items():
+        if snapshot(root / relative) != expected:
+            kb_archive.fail("archive_log_conflict")
+    if "`logs/`" not in header:
+        header += f"> 历史归档见 `logs/`{eol}{eol}"
+    replace_bytes(log_path, previous, (header + "".join(keep)).encode("utf-8"))
 
     print(json.dumps({
-        "cutoff": cutoff,
-        "archived_entries": len(archive),
+        "cutoff": cutoff.isoformat(),
+        "archived_entries": len(entries) - len(keep),
         "kept_entries": len(keep),
-        "archive_files": written_quarters,
+        "archive_files": list(planned),
         "new_log_bytes": log_path.stat().st_size,
     }, ensure_ascii=False, indent=2))
     return 0
