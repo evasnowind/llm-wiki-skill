@@ -93,8 +93,46 @@ function checkedLimits(options = {}) {
   return limits;
 }
 
+function segmentQueryTerms(rawTokens) {
+  const out = [];
+  const seen = new Set();
+  const push = (t) => {
+    if (!t || seen.has(t)) return;
+    seen.add(t);
+    out.push(t);
+  };
+  let zhSegmenter = null;
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    try { zhSegmenter = new Intl.Segmenter("zh", { granularity: "word" }); } catch { zhSegmenter = null; }
+  }
+  const stopWords = new Set(["的", "了", "吗", "呢", "啊", "把", "被", "在", "是", "和", "与", "或", "及", "对", "中", "上", "下", "有", "之", "不", "如何", "怎么", "什么", "哪些"]);
+  for (const raw of rawTokens) {
+    const isQuoted = raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2;
+    const cleaned = fold(raw.replace(/^"|"$/g, ""));
+    if (!cleaned) continue;
+    push(cleaned);
+    // For unquoted CJK runs longer than 3 chars (natural language queries without spaces),
+    // add word segments so Chinese sentences recall cleanly without requiring verbatim substring match.
+    if (!isQuoted && /[\p{Script=Han}]/u.test(cleaned) && cleaned.length >= 4) {
+      if (zhSegmenter) {
+        for (const seg of zhSegmenter.segment(cleaned)) {
+          const w = fold(seg.segment.trim());
+          if (!seg.isWordLike || !w || w === cleaned || stopWords.has(w)) continue;
+          if (/^[\p{Script=Han}]$/u.test(w)) continue;
+          push(w);
+        }
+      }
+      for (const ascii of cleaned.match(/[a-z0-9][a-z0-9._-]*/gu) || []) {
+        if (ascii.length >= 2) push(ascii);
+      }
+    }
+  }
+  return out;
+}
+
 function termsForQuery(query, schema) {
-  const tokens = query.match(/"[^"]+"|\S+/gu).map((token) => fold(token.replace(/^"|"$/g, "")));
+  const rawTokens = query.match(/"[^"]+"|\S+/gu) || [];
+  const tokens = segmentQueryTerms(rawTokens);
   const original = new Set(tokens);
   const groups = [];
   let inAliases = false;
@@ -154,7 +192,7 @@ function parseDocument(text) {
     sectionHeading = heading.filter(Boolean);
   }
   if (sectionStart < lines.length) sections.push({ start: sectionStart, end: lines.length - 1, heading: sectionHeading });
-  const rankMetadata = metadata.split("\n").filter((line) => /^\s*(title|tags)\s*:/iu.test(line)).join("\n");
+  const rankMetadata = metadata.split("\n").filter((line) => /^\s*(title|tags|aliases)\s*:/iu.test(line)).join("\n");
   return { lines, bodyStart, sections, metadata: rankMetadata, derived: /^derived\s*:\s*true\s*$/imu.test(metadata) };
 }
 

@@ -172,9 +172,11 @@ const output = {
 };
 
 if (format === "json") {
-  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
-  process.exit(0);
-}
+  // Wait for stdout to flush completely before exiting (avoids >64KB pipe truncation on macOS/Linux)
+  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`, () => {
+    process.exit(0);
+  });
+} else {
 
 function displayPage(relativePath) {
   return relativePath.replace(/^wiki\//, "").replace(/\.md$/, "");
@@ -241,6 +243,7 @@ section("非规范路径链接（已按实际路径建边）", warningRows("nonc
 section("可移植路径冲突", warningRows("portable_path_collision"), "（无可移植路径冲突）");
 section("待创建包装清理（目标现已存在）", report.stale_pending_wrappers.map((item) => `${item.source_path}: ${item.raw_link} → ${item.replacement}`), "（无待清理包装）");
 console.log("=== 机械检查完成。矛盾检测、交叉引用、置信度抽查由 AI 继续执行 ===");
+}
 NODE
 RENDER_STATUS=$?
 [ "$RENDER_STATUS" -eq 0 ] || exit 1

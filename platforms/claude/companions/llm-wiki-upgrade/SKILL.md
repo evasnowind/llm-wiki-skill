@@ -52,7 +52,8 @@ echo "SKILL_DIR=$SKILL_DIR"
 
 ```bash
 TMP_DIR=$(mktemp -d)
-git clone --depth 1 https://github.com/sdyckjq-lab/llm-wiki-skill.git "$TMP_DIR/llm-wiki-skill" 2>&1
+REPO_URL="${LLM_WIKI_REPO_URL:-https://github.com/evasnowind/llm-wiki-skill.git}"
+git clone --depth 1 "$REPO_URL" "$TMP_DIR/llm-wiki-skill" 2>&1
 echo "CLONE_EXIT=$?"
 ```
 
