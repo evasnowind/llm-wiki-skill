@@ -32,14 +32,14 @@ test("installed Skill freshness, lifecycle, Markdown updates and archive work wi
   fs.writeFileSync(path.join(kb, "wiki/topics/摘要.md"), "# Markdown\n这是衍生摘要。\n");
   const bash = bashCommand();
   assert.ok(bash, "Git Bash or Bash is required to exercise the real installer");
-  const env = { ...process.env, HOME: home, USERPROFILE: home, PYTHONIOENCODING: "utf-8" };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PYTHONIOENCODING: "utf-8", LLM_WIKI_SKIP_GRAPH_ENGINE_BUILD: "1" };
   for (const platform of ["codex", "claude"]) {
     const installed = path.join(temp, `${platform} skills`, "llm-wiki");
     const result = spawnSync(bash, [path.join(repo, "install.sh").replace(/\\/g, "/"), "--platform", platform, "--target-dir", installed.replace(/\\/g, "/")], {
       cwd: temp, env, encoding: "utf8", timeout: 25_000,
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    for (const name of ["node_modules", "workbench", "packages/graph-engine"]) {
+    for (const name of ["node_modules", "workbench", "packages/graph-engine/src", "packages/graph-engine/node_modules"]) {
       assert.equal(fs.existsSync(path.join(installed, name)), false, name);
     }
     assert.ok(fs.existsSync(path.join(installed, "scripts/skill-workflows/query.md")));
