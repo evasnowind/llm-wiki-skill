@@ -65,3 +65,24 @@ test("clean-inbox previews exact copies and quarantines only byte-identical orig
   }
   assert.equal(f.scale("clean-inbox", "--apply").removable_count, 0);
 });
+
+test("a reviewed inbox plan excludes later arrivals and refuses changed copies before moving any file", (t) => {
+  const f = fixture(t, {
+    "raw/articles/a.txt": "a", "raw/articles/b.txt": "b",
+    "inbox/a.txt": "a", "inbox/b.txt": "b",
+  });
+  const preview = f.scale("clean-inbox");
+  f.write("plan.json", JSON.stringify(preview));
+  f.write("inbox/next/a.txt", "a");
+  f.write("raw/articles/b.txt", "x");
+  const rejected = f.run("scale", "clean-inbox", f.root, "--apply", "--plan", f.at("plan.json"));
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /stale_cleanup_plan/);
+  assert.equal(f.read("inbox/a.txt"), "a");
+  assert.equal(f.read("inbox/b.txt"), "b");
+  f.write("raw/articles/b.txt", "b");
+  const result = f.scale("clean-inbox", "--apply", "--plan", f.at("plan.json"));
+  assert.equal(result.removable_count, 2);
+  assert.equal(result.kept_count, 1);
+  assert.equal(f.read("inbox/next/a.txt"), "a");
+});
