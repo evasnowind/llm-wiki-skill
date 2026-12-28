@@ -38,14 +38,37 @@ def detect_eol(kb_root: Path) -> str:
     return "\n"
 
 
+def snapshot(path: Path):
+    kb_archive.absolute_safe(path)
+    return path.read_bytes() if path.exists() else None
+
+
+def replace_bytes(path: Path, previous, content: bytes):
+    """Publish through a unique sibling, refusing intervening user edits."""
+    if previous == content:
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".wiki-scale-", delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            stream.close()
+            tmp.unlink()
+            raise
+    try:
+        if snapshot(path) != previous:
+            kb_archive.fail("source_changed")
+        os.replace(tmp, path)
+        kb_archive.sync_directory(path.parent)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def atomic_write(path: Path, text: str, eol: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    norm = text.replace("\r\n", "\n").replace("\r", "\n")
-    if eol == "\r\n":
-        norm = norm.replace("\n", "\r\n")
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(norm.encode("utf-8"))
-    os.replace(tmp, path)
+    replace_bytes(path, snapshot(path), text.replace("\r\n", "\n").replace("\n", eol).encode("utf-8"))
 
 
 def read_text(path: Path) -> str:
@@ -139,6 +162,81 @@ def quarter_of(stem: str) -> str:
     return f"{year}-Q{q}"
 
 
+NAV_START = "<!-- llm-wiki:scale "
+NAV_END = "<!-- /llm-wiki:scale -->"
+
+
+def generated(name, text, eol):
+    body = text.replace("\r\n", "\n").rstrip("\n") + "\n"
+    checksum = kb_archive.digest((name + "\n" + body).encode("utf-8"))
+    return (NAV_START + checksum + " -->\n" + body + NAV_END + "\n").replace("\n", eol)
+
+
+def split_navigation(text):
+    """Retain everything outside our single verified block, including Review pairs."""
+    if NAV_START not in text and NAV_END not in text:
+        separator = "" if not text or text.endswith("\n") else "\n"
+        return text + separator, "", ""
+    if text.count(NAV_START) != 1 or text.count(NAV_END) != 1:
+        kb_archive.fail("navigation_changed")
+    before, _, rest = text.partition(NAV_START)
+    block, _, after = rest.partition(NAV_END)
+    _, _, body = block.partition("\n")
+    if (NAV_START + block + NAV_END).replace("\r\n", "\n") != generated("index.md", body, "\n").rstrip("\n"):
+        kb_archive.fail("navigation_changed")
+    return before, body, re.sub(r"^\r?\n", "", after, count=1)
+
+
+def owned_shard(path, data):
+    if not data:
+        return False
+    text = data.decode("utf-8").replace("\r\n", "\n")
+    _, _, body = text.partition("\n")
+    return text == generated(path.name, body.partition(NAV_END)[0], "\n")
+
+
+def publish_index(root, lines, shards, eol, previous):
+    directory = root / "wiki/indexes"
+    kb_archive.absolute_safe(directory).mkdir(exist_ok=True)
+    before, old, after = split_navigation((previous or b"").decode("utf-8"))
+    retained = before + after
+    existing = set(re.findall(r"\[\[(wiki/[^\]|#]+?\.md)(?=[|#\]])", retained))
+    planned = {}
+    # v3.8.0 shards have no ownership proof. Never overwrite unknown files.
+    names = {}
+    for name, body in shards.items():
+        for candidate in (name, "scale-" + name):
+            path = directory / candidate
+            data = snapshot(path)
+            if data is None or owned_shard(path, data):
+                names["wiki/indexes/" + name] = "wiki/indexes/" + candidate
+                planned[path] = (data, generated(candidate, body, eol).encode("utf-8"))
+                break
+        else:
+            kb_archive.fail("shard_conflict")
+
+    navigation = []
+    for line in lines:
+        link = re.match(r"^- \[\[(wiki/.+?\.md)\|", line)
+        if link:
+            target = link.group(1)
+            actual = names.get(target, target)
+            if actual in existing:
+                continue
+            line = line.replace(target, actual, 1)
+        navigation.append(line)
+    result = (before + generated("index.md", "\n".join(navigation), eol) + after).encode("utf-8")
+    # No old destination disappears until all new links can resolve.
+    for path, (was, data) in planned.items():
+        replace_bytes(path, was, data)
+    replace_bytes(root / "index.md", previous, result)
+    for name in set(re.findall(r"\[\[wiki/indexes/([a-zA-Z0-9-]+\.md)\|", old)):
+        path = directory / name
+        if path not in planned and "wiki/indexes/" + name not in existing and owned_shard(path, snapshot(path)):
+            path.unlink()
+    return len(result)
+
+
 def cmd_rebuild_index(args) -> int:
     kb_root = Path(args.kb_root).resolve()
     wiki = kb_root / "wiki"
@@ -146,6 +244,8 @@ def cmd_rebuild_index(args) -> int:
         print(f"ERROR: wiki/ not found under {kb_root}", file=sys.stderr)
         return 1
 
+    kb_archive.checked(kb_root, "wiki")
+    previous = snapshot(kb_root / "index.md")
     eol = detect_eol(kb_root)
     today = date.today().isoformat()
 
@@ -178,11 +278,7 @@ def cmd_rebuild_index(args) -> int:
             if stem != p.stem:
                 in_deg[stem] += 1
 
-    indexes_dir = wiki / "indexes"
-    indexes_dir.mkdir(parents=True, exist_ok=True)
-    # Remove stale shard files before writing fresh ones
-    for old in indexes_dir.glob("*.md"):
-        old.unlink()
+    shards = {}
 
     # 1. Shard sources by quarter
     src_by_q = defaultdict(list)
@@ -212,7 +308,7 @@ def cmd_rebuild_index(args) -> int:
                 suffix = f" — {qtxt}" if qtxt else ""
                 lines.append(f"- [[wiki/sources/{f.name}|{f.stem}]]{suffix}")
             lines.append("")
-        atomic_write(indexes_dir / shard_name, "\n".join(lines), eol)
+        shards[shard_name] = "\n".join(lines)
 
     # 2. Shard entities into core (in_deg >= 5) and longtail (in_deg < 5)
     core_entities = sorted(
@@ -235,7 +331,7 @@ def cmd_rebuild_index(args) -> int:
         deg = in_deg[f.stem]
         suffix = f" — {qtxt}" if qtxt else ""
         core_lines.append(f"- [[wiki/entities/{f.name}|{f.stem}]]（{deg}链）{suffix}")
-    atomic_write(indexes_dir / "entities-core.md", "\n".join(core_lines) + "\n", eol)
+    shards["entities-core.md"] = "\n".join(core_lines)
 
     lt_lines = [
         "# 长尾实体分卷索引（入链 < 5）",
@@ -247,7 +343,7 @@ def cmd_rebuild_index(args) -> int:
         qtxt = meta_cache.get(f, {}).get("quote", "")
         suffix = f" — {qtxt}" if qtxt else ""
         lt_lines.append(f"- [[wiki/entities/{f.name}|{f.stem}]]{suffix}")
-    atomic_write(indexes_dir / "entities-longtail.md", "\n".join(lt_lines) + "\n", eol)
+    shards["entities-longtail.md"] = "\n".join(lt_lines)
 
     # 3. Build lightweight root index.md (< 20 KB) keeping standard section headings
     total_wiki = len(all_wiki_md)
@@ -321,8 +417,7 @@ def cmd_rebuild_index(args) -> int:
         suffix = f" — {qtxt}" if qtxt else ""
         idx_lines.append(f"- [[wiki/queries/{f.name}|{f.stem}]]{suffix}")
 
-    root_idx_text = "\n".join(idx_lines) + "\n"
-    atomic_write(kb_root / "index.md", root_idx_text, eol)
+    index_bytes = publish_index(kb_root, idx_lines, shards, eol, previous)
 
     # 4. Sync counts in wiki/overview.md if present
     ov = wiki / "overview.md"
@@ -342,7 +437,7 @@ def cmd_rebuild_index(args) -> int:
             atomic_write(ov, new_ov, eol)
 
     res = {
-        "index_bytes": len(root_idx_text.encode("utf-8")),
+        "index_bytes": index_bytes,
         "shards_written": len(source_shards) + 2,
         "counts": {
             "sources": len(sources),
