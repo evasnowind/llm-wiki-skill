@@ -664,12 +664,11 @@ test_root_entries_route_skill_maintenance_details() {
 }
 
 test_skill_md_phase5_lint_mentions_confidence_audit() {
-    local section
-    section="$(sed -n '/## 工作流 5：lint/,/## 工作流 6：status/p' "$REPO_ROOT/SKILL.md")"
-
-    assert_text_contains "$section" "置信度报告"
-    assert_text_contains "$section" "AMBIGUOUS"
-    assert_text_contains "$section" "抽查标注为 EXTRACTED 的条目"
+    local guide="$REPO_ROOT/scripts/skill-workflows/lint.md"
+    assert_file_contains "$REPO_ROOT/SKILL.md" "(scripts/skill-workflows/lint.md)"
+    assert_file_contains "$guide" "置信度报告"
+    assert_file_contains "$guide" '高亮 `AMBIGUOUS`'
+    assert_file_contains "$guide" '抽查 `EXTRACTED` 是否可回溯原文'
 }
 
 test_changelog_mentions_wiki_core_upgrades() {
@@ -1196,13 +1195,13 @@ exec \"$real_sed\" \"\$@\"
 }
 
 test_skill_md_ingest_has_confidence_assignment_rules() {
-    local section
-    section="$(sed -n '/## 工作流 2：ingest/,/## 工作流 3：batch-ingest/p' "$REPO_ROOT/SKILL.md")"
-    assert_text_contains "$section" "EXTRACTED：信息直接出现在原文里"
-    assert_text_contains "$section" "INFERRED："
-    assert_text_contains "$section" "AMBIGUOUS："
-    assert_text_contains "$section" "UNVERIFIED："
-    assert_text_contains "$section" "validate-step1.sh"
+    local guide="$REPO_ROOT/scripts/skill-workflows/ingest.md"
+    assert_file_contains "$REPO_ROOT/SKILL.md" "(scripts/skill-workflows/ingest.md)"
+    assert_file_contains "$guide" '`EXTRACTED`（原文可定位'
+    assert_file_contains "$guide" '`INFERRED`（跨处推断'
+    assert_file_contains "$guide" '`AMBIGUOUS`（原文含糊'
+    assert_file_contains "$guide" '`UNVERIFIED`（背景知识无原文依据'
+    assert_file_contains "$guide" "validate-step1.sh"
 }
 
 test_skill_md_has_crystallize_workflow_and_route() {
@@ -1358,7 +1357,7 @@ test_cache_check_miss_hash_changed_when_content_differs() {
 
 test_skill_md_ingest_uses_create_source_page() {
     local section
-    section="$(sed -n '/## 工作流 2：ingest/,/## 工作流 3：batch-ingest/p' "$REPO_ROOT/SKILL.md")"
+    section="$(cat "$REPO_ROOT/scripts/skill-workflows/ingest.md")"
 
     assert_text_contains "$section" "create-source-page.sh"
     assert_text_contains "$section" "MISS:no_entry"
@@ -1367,18 +1366,25 @@ test_skill_md_ingest_uses_create_source_page() {
     assert_text_contains "$section" "HIT(repaired)"
 }
 
-test_skill_md_step12_does_not_call_cache_update() {
-    local section step12
-    section="$(sed -n '/## 工作流 2：ingest/,/## 工作流 3：batch-ingest/p' "$REPO_ROOT/SKILL.md")"
-    step12="$(printf '%s' "$section" | sed -n '/^12\. \*\*更新 log\.md/,/^13\./p')"
-
-    # Step 12 不应包含可执行的 cache.sh update 代码块（只在说明文字里提到）
-    # 检查没有以 "bash" 开头并含 "cache.sh update" 的行
-    if printf '%s' "$step12" | grep -E 'bash.*cache\.sh update' > /dev/null; then
-        fail "Step 12 should not contain executable cache.sh update call"
+test_ingest_finishes_without_a_second_cache_update() {
+    local guide="$REPO_ROOT/scripts/skill-workflows/ingest.md" closing
+    closing="$(sed -n '/^## .*收尾/,/^## /p' "$guide")"
+    assert_text_contains "$closing" "index.md"
+    assert_text_contains "$closing" "log.md"
+    assert_text_contains "$closing" "create-source-page.sh"
+    if grep -E 'bash.*cache\.sh update' "$guide" > /dev/null; then
+        fail "Ingest should not repeat the source writer's cache update"
     fi
-    # 应提到缓存已由 create-source-page.sh 完成
-    assert_text_contains "$step12" "create-source-page.sh"
+}
+
+test_batch_ingest_previews_cleanup_only() {
+    local guide="$REPO_ROOT/scripts/skill-workflows/batch-ingest.md"
+    assert_file_contains "$REPO_ROOT/SKILL.md" "(scripts/skill-workflows/batch-ingest.md)"
+    assert_file_contains "$guide" 'clean-inbox "${WIKI_PATH}"'
+    assert_file_contains "$guide" "--apply --plan"
+    if grep -E '^[[:space:]]*(python3|node).*clean-inbox.*--apply' "$guide" > /dev/null; then
+        fail "Batch ingest must not run destructive cleanup automatically"
+    fi
 }
 
 test_setup_runs_on_bash_3_2
@@ -1455,7 +1461,8 @@ test_cache_check_self_heals_with_matching_stem
 test_cache_check_miss_no_source_when_page_deleted
 test_cache_check_miss_hash_changed_when_content_differs
 test_skill_md_ingest_uses_create_source_page
-test_skill_md_step12_does_not_call_cache_update
+test_ingest_finishes_without_a_second_cache_update
+test_batch_ingest_previews_cleanup_only
 
 # ─── 交互式图谱测试 ────────────────────────────────────────────
 
