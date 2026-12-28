@@ -1,0 +1,67 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const cli = path.resolve(__dirname, "../../scripts/llm-wiki.js");
+
+function fixture(t, files = {}) {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wiki-scale safe ")));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const root = path.join(tmp, "kb");
+  const at = (name) => path.join(root, name);
+  function write(name, body) {
+    fs.mkdirSync(path.dirname(at(name)), { recursive: true });
+    fs.writeFileSync(at(name), body);
+  }
+  for (const [name, body] of Object.entries({
+    ".wiki-schema.md": "# Schema\n", "index.md": "# My wiki\n", "log.md": "# Log\n",
+    "wiki/overview.md": "# Overview\n", "raw/notes/input.md": "Source material.\n", ...files,
+  })) write(name, body);
+  const read = (name) => fs.readFileSync(at(name), "utf8");
+  function run(...args) {
+    return spawnSync(process.execPath, [cli, ...args], {
+      cwd: tmp, encoding: "utf8", timeout: 30000,
+      env: { ...process.env, HOME: tmp, USERPROFILE: tmp, PYTHONIOENCODING: "utf-8" },
+    });
+  }
+  function ok(...args) {
+    const result = run(...args);
+    assert.equal(result.status, 0, result.stderr || result.stdout || String(result.error));
+    return JSON.parse(result.stdout);
+  }
+  const scale = (cmd, ...rest) => ok("scale", cmd, root, ...rest);
+  return { root, tmp, at, write, read, run, ok, scale };
+}
+
+test("clean-inbox previews exact copies and quarantines only byte-identical originals", (t) => {
+  const keep = {
+    "inbox/new/article.md": "v2", "inbox/new/article 2.md": "v3",
+    "inbox/images/1.png": Buffer.from([0, 255]), "inbox/同步助手_笔记.md": "only copy",
+    "inbox/unique.md": "other", "inbox/notes.md": "text\r\n",
+  };
+  const f = fixture(t, {
+    "raw/articles/old/article.md": "v1", "raw/articles/images/1.png": Buffer.from([0, 254]),
+    "raw/articles/notes.md": "text\n", "inbox/archive/article.md": "v1", ...keep,
+  });
+  const preview = f.scale("clean-inbox");
+  assert.equal(preview.removable_count, 1);
+  assert.equal(preview.removable[0].source, "inbox/archive/article.md");
+  assert.equal(preview.removable[0].raw, "raw/articles/old/article.md");
+  assert.match(preview.removable[0].sha256, /^[0-9a-f]{64}$/);
+  assert.equal(f.read("inbox/archive/article.md"), "v1");
+  assert.equal(fs.existsSync(f.at(".wiki-trash")), false);
+
+  const result = f.scale("clean-inbox", "--apply");
+  assert.equal(result.kept_count, Object.keys(keep).length);
+  assert.equal(fs.existsSync(f.at("inbox/archive/article.md")), false);
+  assert.equal(f.read(result.removable[0].quarantine), "v1");
+  for (const [name, expected] of Object.entries(keep)) {
+    assert.deepEqual(fs.readFileSync(f.at(name)), Buffer.from(expected), name);
+  }
+  assert.equal(f.scale("clean-inbox", "--apply").removable_count, 0);
+});
