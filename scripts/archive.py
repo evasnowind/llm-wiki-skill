@@ -176,7 +176,8 @@ def permitted(value, directory=False):
 def transient(value):
     parts = value.split("/")
     own_temporary = value.startswith(".wiki-review/") and re.search(r"\.json\.tmp-[a-f0-9]{20,24}$", value)
-    return value in (LOCK, GUARD) or bool(own_temporary) or any(
+    scale_temporary = re.fullmatch(r"wiki/(?:indexes/)?\.wiki-scale-[a-z0-9_]{8}\.tmp", value)
+    return value in (LOCK, GUARD) or bool(own_temporary or scale_temporary) or any(
         part in {".git", ".obsidian", "node_modules", ".wiki-tmp", "__pycache__", ".DS_Store"} for part in parts)
 
 
@@ -350,6 +351,8 @@ def inventory(root, limits):
                 entries.append(entry)
         for entry in sorted(entries, key=lambda item: item.name):
             name = relative + "/" + entry.name if relative else entry.name
+            if name == "logs" and linked(entry.stat(follow_symlinks=False)):
+                fail("symlink_refused")
             if transient(name) or not permitted(name, entry.is_dir(follow_symlinks=False)):
                 excluded.append(name)
                 continue

@@ -7,7 +7,7 @@ llm-wiki 大规模知识库治理工具（零外部依赖，Python 3.8+）
   check-entity <kb_root> <name> 归一化查重（文件名 / aliases / .wiki-schema.md 别名表），防重复建实体页
   distill-triggers <kb_root>  检查长期未更新的高活跃 Topic 与核心综合页，输出建议蒸馏清单
   archive-log <kb_root>       按季度归档早期 log.md 到 logs/log-YYYY-QN.md，保持根 log.md 轻量
-  clean-inbox <kb_root>       扫描 inbox/ 对比 raw/，默认 dry-run；加 --apply 清理已入库重复项
+  clean-inbox <kb_root>       预览 inbox/ 与 raw/ 的相同副本。--apply [--plan JSON] 将匹配项移入隔离区
 """
 
 import argparse
@@ -48,28 +48,19 @@ def replace_bytes(path: Path, previous, content: bytes):
     """Publish through a unique sibling, refusing intervening user edits."""
     if previous == content:
         return
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".wiki-scale-", delete=False) as stream:
-        tmp = Path(stream.name)
-        try:
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".wiki-scale-", suffix=".tmp", delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        except BaseException:
-            stream.close()
-            tmp.unlink()
-            raise
-    try:
         if snapshot(path) != previous:
             kb_archive.fail("source_changed")
         os.replace(tmp, path)
         kb_archive.sync_directory(path.parent)
     finally:
-        if tmp.exists():
-            tmp.unlink()
-
-
-def atomic_write(path: Path, text: str, eol: str) -> None:
-    replace_bytes(path, snapshot(path), text.replace("\r\n", "\n").replace("\n", eol).encode("utf-8"))
+        tmp.unlink(missing_ok=True)
 
 
 def read_text(path: Path) -> str:
@@ -419,12 +410,11 @@ def cmd_rebuild_index(args) -> int:
         suffix = f" — {qtxt}" if qtxt else ""
         idx_lines.append(f"- [[wiki/queries/{f.name}|{f.stem}]]{suffix}")
 
-    index_bytes = publish_index(kb_root, idx_lines, shards, eol, previous)
-
-    # 4. Sync counts in wiki/overview.md if present
+    # Decode the original before publishing. Only the count cells may change.
     ov = wiki / "overview.md"
-    if ov.exists():
-        ov_txt = read_text(ov)
+    ov_bytes = snapshot(ov)
+    if ov_bytes is not None:
+        ov_txt = ov_bytes.decode("utf-8")
         replacements = [
             (r"(\|\s*素材\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(sources)}\g<2>"),
             (r"(\|\s*实体\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(entities)}\g<2>"),
@@ -435,8 +425,10 @@ def cmd_rebuild_index(args) -> int:
         new_ov = ov_txt
         for pat, rep in replacements:
             new_ov = re.sub(pat, rep, new_ov)
-        if new_ov != ov_txt:
-            atomic_write(ov, new_ov, eol)
+
+    index_bytes = publish_index(kb_root, idx_lines, shards, eol, previous)
+    if ov_bytes is not None:
+        replace_bytes(ov, ov_bytes, new_ov.encode("utf-8"))
 
     res = {
         "index_bytes": index_bytes,
@@ -765,7 +757,7 @@ def main() -> int:
 
     p5 = sub.add_parser("clean-inbox", help="检查或清理 inbox/ 中已入库 raw/ 的重复文件")
     p5.add_argument("kb_root")
-    p5.add_argument("--apply", action="store_true")
+    p5.add_argument("--apply", action="store_true", help="复核后移入 .wiki-trash/，默认只预览")
     p5.add_argument("--plan", help="只处理先前预览 JSON 中仍完全匹配的文件")
     p5.set_defaults(func=cmd_clean_inbox)
 
