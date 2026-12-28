@@ -109,3 +109,56 @@ test("rebuild-index replaces only its navigation and shards, retaining user byte
   f.scale("rebuild-index");
   assert.equal(f.read("index.md"), index);
 });
+
+const review = require("../../scripts/lib/skill-review");
+const { search } = require("../../scripts/lib/skill-retrieval");
+
+function stage(f, title) {
+  return review.stage(f.root, {
+    target: "wiki/synthesis/缓存.md", title, body: "# " + title + "\n研究内容。\n",
+    packet: search(f.root, { mode: "raw", query: "Source" }),
+  });
+}
+
+test("rebuild-index preserves the managed Review pair across repeated adoption and compaction", (t) => {
+  const f = fixture(t);
+  const first = stage(f, "First");
+  review.adopt(f.root, first.id);
+  review.compact(f.root);
+  const original = f.read("index.md");
+  f.scale("rebuild-index");
+  assert.ok(f.read("index.md").includes(original));
+  const second = stage(f, "Second");
+  review.adopt(f.root, second.id);
+  f.scale("rebuild-index");
+  const index = f.read("index.md");
+  assert.equal(index.split(first.target).length - 1, 1);
+  assert.ok(index.includes("Second") && index.includes(second.id));
+  assert.ok(!index.includes(first.id));
+});
+
+test("scale refuses locked or pending publication before altering navigation, shards or logs", (t) => {
+  const f = fixture(t, { "log.md": "## 2020-01-01 old\n\n## 2026-12-01 recent\n" });
+  const item = stage(f, "Interrupted");
+  const index = f.read("index.md"), log = f.read("log.md");
+  function checkBlocked(reason) {
+    for (const cmd of ["rebuild-index", "archive-log"]) {
+      const result = f.run("scale", cmd, f.root);
+      assert.notEqual(result.status, 0, cmd);
+      assert.match(result.stderr, reason);
+      assert.equal(f.read("index.md"), index);
+      assert.equal(f.read("log.md"), log);
+      assert.ok(!fs.existsSync(f.at("wiki/indexes")));
+      assert.ok(!fs.existsSync(f.at("logs")));
+    }
+  }
+  f.write(".wiki-review/lock", "{}");
+  checkBlocked(/review_locked/);
+  fs.unlinkSync(f.at(".wiki-review/lock"));
+  assert.throws(() => review.adopt(f.root, item.id, {
+    afterWrite(step) { if (step === 1) throw new Error("interrupted"); },
+  }), /interrupted/);
+  checkBlocked(/incomplete_publication/);
+  assert.deepEqual(review.recover(f.root).recovered.map(x => x.id), [item.id]);
+  assert.ok(f.read("index.md").includes(item.id));
+});
