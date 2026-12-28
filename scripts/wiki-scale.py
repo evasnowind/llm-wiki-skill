@@ -15,6 +15,10 @@ import json
 import os
 import re
 import sys
+import stat
+import tempfile
+
+import archive as kb_archive
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
@@ -529,42 +533,73 @@ def cmd_archive_log(args) -> int:
     return 0
 
 
+def regular_files(root: Path, folder: str):
+    """Walk only regular files; never descend through links or Windows junctions."""
+    top = root / folder
+    if not top.exists():
+        return
+    kb_archive.checked(root, folder)
+    for parent, dirs, names in os.walk(top):
+        directory = Path(parent)
+        dirs[:] = sorted(d for d in dirs if not kb_archive.linked((directory / d).lstat())
+                         and not kb_archive.transient(d))
+        for name in sorted(names):
+            path = directory / name
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and not kb_archive.linked(info) and not kb_archive.transient(name):
+                yield path.relative_to(root).as_posix(), info.st_size
+
+
+def fingerprint(root, relative):
+    with kb_archive.safe_open(root, relative) as stream:
+        return kb_archive.stream_hash(stream, kb_archive.DEFAULTS["max_file_bytes"])
+
+
 def cmd_clean_inbox(args) -> int:
-    kb_root = Path(args.kb_root).resolve()
-    inbox = kb_root / "inbox"
-    raw = kb_root / "raw"
-    if not inbox.exists():
-        print(json.dumps({"removed": 0, "kept": []}))
-        return 0
-
-    raw_names = {p.name for p in raw.rglob("*") if p.is_file()} if raw.exists() else set()
-    to_remove = []
-    kept = []
-    for p in sorted(inbox.rglob("*")):
-        if not p.is_file() or p.name == ".DS_Store":
+    root = Path(args.kb_root).resolve()
+    originals = defaultdict(list)
+    for relative, size in regular_files(root, "raw"):
+        # A Markdown package's generated reading copy is not an original.
+        if relative.startswith("raw/markdown/") and not re.match(r"^raw/markdown/[^/]+/[^/]+/files/", relative):
             continue
-        base2 = re.sub(r" 2(\.[^.]+)$", r"\1", p.name)
-        is_sync_meta = p.name.startswith("同步助手_") and p.suffix == ".md" and p.stat().st_size < 600
-        if p.name in raw_names or (base2 != p.name and base2 in raw_names) or is_sync_meta:
-            to_remove.append(p)
-        else:
-            kept.append(str(p.relative_to(kb_root)))
+        originals[(Path(relative).name, size)].append(relative)
 
-    if args.apply:
-        for p in to_remove:
-            p.unlink()
-        for d in sorted(inbox.rglob("*"), key=lambda x: len(x.parts), reverse=True):
-            if d.is_dir():
-                try:
-                    d.rmdir()
-                except OSError:
-                    pass
+    removable, kept, hashes = [], [], {}
+    for source, size in regular_files(root, "inbox"):
+        name = Path(source).name
+        base = re.sub(r" 2(\.[^.]+)$", r"\1", name)
+        candidates = originals.get((name, size), []) + (originals.get((base, size), []) if base != name else [])
+        if candidates and size <= kb_archive.DEFAULTS["max_file_bytes"]:
+            expected = fingerprint(root, source)
+            for raw in candidates:
+                if raw not in hashes:
+                    hashes[raw] = fingerprint(root, raw)
+                if hashes[raw] == expected:
+                    removable.append({"source": source, "raw": raw, "size": size,
+                                      "sha256": expected[1], "reason": "identical_bytes"})
+                    break
+            else:
+                kept.append(source)
+        else:
+            kept.append(source)
+
+    if args.apply and removable:
+        trash = root / ".wiki-trash"
+        trash.mkdir(exist_ok=True)
+        kb_archive.checked(root, ".wiki-trash")
+        batch = Path(tempfile.mkdtemp(prefix="inbox-", dir=trash))
+        for item in removable:
+            expected = (item["size"], item["sha256"])
+            if any(fingerprint(root, item[key]) != expected for key in ("source", "raw")):
+                kb_archive.fail("source_changed")
+            target = batch / item["source"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            kb_archive.checked(root, item["source"]).rename(target)
+            item["quarantine"] = target.relative_to(root).as_posix()
 
     print(json.dumps({
-        "applied": bool(args.apply),
-        "removable_count": len(to_remove),
-        "kept_count": len(kept),
-        "kept_files": kept[:30],
+        "applied": args.apply, "removable_count": len(removable), "removable": removable,
+        "kept_count": len(kept), "kept_files": kept[:30],
     }, ensure_ascii=False, indent=2))
     return 0
 
@@ -598,7 +633,16 @@ def main() -> int:
     p5.set_defaults(func=cmd_clean_inbox)
 
     args = parser.parse_args()
-    return args.func(args)
+    try:
+        if getattr(args, "apply", False):
+            with kb_archive.review_lock(Path(args.kb_root).resolve()):
+                return args.func(args)
+        return args.func(args)
+    except kb_archive.ArchiveError as error:
+        print(json.dumps({"ok": False, "error": str(error)}), file=sys.stderr)
+    except (OSError, ValueError):
+        print(json.dumps({"ok": False, "error": "scale_failed"}), file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
