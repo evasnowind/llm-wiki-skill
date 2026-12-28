@@ -26,7 +26,8 @@ from urllib.parse import quote
 MANIFEST = "archive-manifest.json"
 FORMAT = "llm-wiki-skill"
 ROOT_FILES = {".wiki-schema.md", ".wiki-cache.json", "AGENTS.md", "index.md", "log.md", "purpose.md"}
-ROOT_DIRS = {"raw", "wiki", "assets", "attachments", ".wiki-review"}
+ROOT_DIRS = {"raw", "wiki", "assets", "attachments", ".wiki-review", "logs"}
+QUARTER_LOG = re.compile(r"logs/log-[0-9]{4}-Q[1-4]\.md")
 REQUIRED = {".wiki-schema.md", "index.md", "log.md"}
 LOCK = ".wiki-review/lock"
 GUARD = ".wiki-review/lock-recovery"
@@ -166,7 +167,9 @@ def linked(info):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
 
 
-def permitted(value):
+def permitted(value, directory=False):
+    if value == "logs" or value.startswith("logs/"):
+        return value == "logs" if directory else bool(QUARTER_LOG.fullmatch(value))
     return value in ROOT_FILES or value.split("/", 1)[0] in ROOT_DIRS
 
 
@@ -347,7 +350,7 @@ def inventory(root, limits):
                 entries.append(entry)
         for entry in sorted(entries, key=lambda item: item.name):
             name = relative + "/" + entry.name if relative else entry.name
-            if (not relative and name not in ROOT_FILES and name not in ROOT_DIRS) or transient(name):
+            if transient(name) or not permitted(name, entry.is_dir(follow_symlinks=False)):
                 excluded.append(name)
                 continue
             relative_path(name)
@@ -977,7 +980,7 @@ def validate_manifest(value, limits):
     names, total = {}, 0
     for relative in directories:
         relative_path(relative)
-        if not permitted(relative) or transient(relative) or relative.split("/", 1)[0] not in ROOT_DIRS:
+        if not permitted(relative, directory=True) or transient(relative) or relative.split("/", 1)[0] not in ROOT_DIRS:
             fail("invalid_manifest_path")
         key = portable_key(relative)
         if key in names:
