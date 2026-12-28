@@ -14,14 +14,15 @@ import argparse
 import json
 import os
 import re
-import sys
 import stat
+import sys
 import tempfile
 
-import archive as kb_archive
 from collections import Counter, defaultdict
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
+
+import archive as kb_archive
 
 
 def detect_eol(kb_root: Path) -> str:
@@ -201,6 +202,7 @@ def publish_index(root, lines, shards, eol, previous):
     before, old, after = split_navigation((previous or b"").decode("utf-8"))
     retained = before + after
     existing = set(re.findall(r"\[\[(wiki/[^\]|#]+?\.md)(?=[|#\]])", retained))
+    review_targets = set(re.findall(r"<!-- review-target:([0-9a-f]{24}) -->", retained))
     planned = {}
     # v3.8.0 shards have no ownership proof. Never overwrite unknown files.
     names = {}
@@ -221,7 +223,7 @@ def publish_index(root, lines, shards, eol, previous):
         if link:
             target = link.group(1)
             actual = names.get(target, target)
-            if actual in existing:
+            if actual in existing or kb_archive.digest(actual.encode("utf-8"))[:24] in review_targets:
                 continue
             line = line.replace(target, actual, 1)
         navigation.append(line)
@@ -712,6 +714,23 @@ def cmd_clean_inbox(args) -> int:
     return 0
 
 
+def check_pending_publications(root):
+    # Only hot journals can be pending. Check them under the same lock as Review/export.
+    folder = ".wiki-review/journals"
+    try:
+        directory = kb_archive.checked(root, folder)
+    except FileNotFoundError:
+        return
+    for path in directory.iterdir():
+        relative = folder + "/" + path.name
+        if kb_archive.transient(relative):
+            continue
+        if path.suffix != ".json" or not kb_archive.CANDIDATE.fullmatch(path.stem):
+            kb_archive.fail("invalid_review_journal")
+        data = kb_archive.read_file(root, relative, kb_archive.MAX_JOURNAL)
+        kb_archive.require_committed_journal(kb_archive.parse_json(data, "invalid_review_journal"), path.stem)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="llm-wiki 大规模知识库治理 CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -745,8 +764,13 @@ def main() -> int:
     if getattr(args, "plan", None) is not None and (not args.apply or not args.plan):
         parser.error("--plan requires --apply and a non-empty path")
     try:
-        if getattr(args, "apply", False):
-            with kb_archive.review_lock(Path(args.kb_root).resolve()):
+        if args.cmd in ("rebuild-index", "archive-log") or getattr(args, "apply", False):
+            root = Path(args.kb_root)
+            if kb_archive.linked(root.lstat()) or not root.is_dir():
+                kb_archive.fail("invalid_root")
+            args.kb_root = root.resolve()
+            with kb_archive.review_lock(args.kb_root):
+                check_pending_publications(args.kb_root)
                 return args.func(args)
         return args.func(args)
     except kb_archive.ArchiveError as error:

@@ -686,6 +686,13 @@ def journal_index(before, state, candidate, style, previous):
     return content[:offset] + index_entry(candidate, style) + content[offset + len(old):]
 
 
+def require_committed_journal(value, candidate_id):
+    if not version_one(value) or value.get("committed") is not True:
+        fail("incomplete_publication")
+    if value.get("candidateId") != candidate_id or value.get("indexFormat") not in (None, "wikilink-v1") or not ISO_TIME.fullmatch(str(value.get("createdAt", ""))):
+        fail("invalid_review_journal")
+
+
 def validate_review(root, files, limits=DEFAULTS):
     state, candidates, issues, descriptors, metadata = read_review_graph(root, files, limits)
     bindings = markdown_registry(parse_json(metadata(MARKDOWN_REGISTRY, MAX_STATE))) if MARKDOWN_REGISTRY in files else []
@@ -771,10 +778,7 @@ def validate_review(root, files, limits=DEFAULTS):
             if value is None:
                 value = parse_json(data, "invalid_review_journal")
                 fingerprint = sha
-        if not version_one(value) or value.get("committed") is not True:
-            fail("incomplete_publication")
-        if value.get("candidateId") != candidate_id or value.get("indexFormat") not in (None, "wikilink-v1") or not ISO_TIME.fullmatch(str(value.get("createdAt", ""))):
-            fail("invalid_review_journal")
+        require_committed_journal(value, candidate_id)
         writes = value.get("writes")
         target = relative_path(value.get("target"))
         if not target.startswith("wiki/") or not target.endswith(".md") or not isinstance(writes, list) or len(writes) != 4:
