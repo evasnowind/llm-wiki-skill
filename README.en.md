@@ -10,7 +10,7 @@ Based on [Andrej Karpathy](https://karpathy.ai/)'s [llm-wiki methodology](https:
 
 Turn scattered information into a growing, interconnected knowledge base
 
-[![version](https://img.shields.io/badge/v3.6.98-Skill%20Freshness%20and%20Candidate%20Lifecycle-E8D5B5?style=flat-square&labelColor=3a3026&color=E8D5B5)](https://github.com/sdyckjq-lab/llm-wiki-skill/releases)
+[![version](https://img.shields.io/badge/v3.8.1-Skill%20Data%20Safety-E8D5B5?style=flat-square&labelColor=3a3026&color=E8D5B5)](https://github.com/evasnowind/llm-wiki-skill)
 [![license](https://img.shields.io/badge/MIT-license-5a6e5c?style=flat-square&labelColor=3a3026)](LICENSE)
 ![platforms](https://img.shields.io/badge/Claude·Codex·OpenClaw·Hermes-multi--platform-7a96a6?style=flat-square&labelColor=3a3026)
 
@@ -19,9 +19,9 @@ Turn scattered information into a growing, interconnected knowledge base
 ---
 
 > [!NOTE]
-> **Project Status (v3.7.0)**
+> **Project Status (v3.8.1)**
 >
-> The **Skill package** is feature-complete and stable, having reached its milestone goals. This repository is now in **low-frequency maintenance mode** (no major new features planned; critical bug fixes only as needed).
+> Batch ingestion previews duplicates by default. Cleanup moves verified copies to a recovery folder. Index rebuilds preserve personal notes and Review markers. ZIP backups now include quarterly logs. If you previously rotated logs, [export a new archive](scripts/skill-workflows/archive.md) from a copy that still has `logs/`.
 >
 > The local agent workbench in `workbench/` is preserved as-is as an **Experimental Prototype** from earlier exploration, and Tauri desktop packaging is discontinued. For everyday use, we recommend pairing the Skill directly with **Claude Code / Claude Cowork / Codex / OpenClaw / Hermes / Cursor + Obsidian** over plain local Markdown files.
 
