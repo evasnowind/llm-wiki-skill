@@ -7,6 +7,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
+const review = require("../../scripts/lib/skill-review");
+const { search } = require("../../scripts/lib/skill-retrieval");
+
 const cli = path.resolve(__dirname, "../../scripts/llm-wiki.js");
 
 function fixture(t, files = {}) {
@@ -110,8 +113,57 @@ test("rebuild-index replaces only its navigation and shards, retaining user byte
   assert.equal(f.read("index.md"), index);
 });
 
-const review = require("../../scripts/lib/skill-review");
-const { search } = require("../../scripts/lib/skill-retrieval");
+test("rebuild-index respects manual edits inside generated sections and name collisions", (t) => {
+  const custom = "wiki/indexes/entities-core.md";
+  const f = fixture(t, { [custom]: "# Custom topics\n" });
+  f.scale("rebuild-index");
+  assert.equal(f.read(custom), "# Custom topics\n");
+  const shard = "wiki/indexes/scale-entities-core.md";
+  assert.ok(f.read("index.md").includes(shard));
+  const handEdited = f.read("index.md").replace("## 概览", "## 我的独立补充");
+  f.write("index.md", handEdited);
+  const originalShard = f.read(shard);
+  f.write("wiki/sources/2024-01-01.md", "More material\n");
+  const refused = f.run("scale", "rebuild-index", f.root);
+  assert.match(refused.stderr, /navigation_changed/);
+  assert.notEqual(refused.status, 0);
+  assert.equal(f.read("index.md"), handEdited);
+  assert.equal(f.read(shard), originalShard);
+  assert.ok(!fs.existsSync(f.at("wiki/indexes/sources-2024-Q1.md")));
+});
+
+test("rebuild-index preserves overview line endings and refuses unreadable content before publishing", (t) => {
+  const overview = "wiki/overview.md";
+  const bytes = "| 素材 | 9 |\r\n手写行  \r\n";
+  const f = fixture(t, { [overview]: bytes });
+  f.scale("rebuild-index");
+  assert.equal(f.read(overview), bytes.replace("9", "0"));
+  const index = f.read("index.md");
+  const broken = Buffer.concat([Buffer.from(bytes), Buffer.from([0xff])]);
+  f.write(overview, broken);
+  f.write("wiki/sources/2025-05-02-new.md", "Updated\n");
+  const result = f.run("scale", "rebuild-index", f.root);
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(fs.readFileSync(f.at(overview)), broken);
+  assert.equal(f.read("index.md"), index);
+  assert.ok(!fs.existsSync(f.at("wiki/indexes/sources-2025-Q2.md")));
+});
+
+test("cleanup skips linked evidence and refuses an inbox redirected outside the wiki", (t) => {
+  const f = fixture(t, { "inbox/input.md": "Source material.\n" });
+  const outside = path.join(f.tmp, "outside");
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, "input.md"), "Source material.\n");
+  const link = (name) => fs.symlinkSync(outside, f.at(name), process.platform === "win32" ? "junction" : "dir");
+  link("inbox/linked");
+  assert.equal(f.scale("clean-inbox").removable_count, 1);
+  fs.renameSync(f.at("inbox"), f.at("initial"));
+  link("inbox");
+  const result = f.run("scale", "clean-inbox", f.root, "--apply");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /symlink_refused/);
+  assert.equal(fs.readFileSync(path.join(outside, "input.md"), "utf8"), "Source material.\n");
+});
 
 function stage(f, title) {
   return review.stage(f.root, {

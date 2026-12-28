@@ -228,6 +228,10 @@ test("restoring refuses nonempty targets and filesystem symlink ancestors while 
   catch (error) { if (["EPERM", "EACCES"].includes(error.code)) return; throw error; }
   f.reject(["restore", f.zip, "--target", path.join(link, "target")], "symlink_refused");
   f.reject(["export", f.kb, "--output", path.join(link, "backup.zip")], "symlink_refused");
+  const logsLink = path.join(f.kb, "logs");
+  fs.symlinkSync(outside, logsLink, process.platform === "win32" ? "junction" : "dir");
+  f.reject(["export", f.kb, "--output", path.join(f.temp, "linked-logs.zip")], "symlink_refused");
+  fs.unlinkSync(logsLink);
   const rawLink = path.join(f.kb, "raw/linked"); fs.symlinkSync(outside, rawLink, process.platform === "win32" ? "junction" : "dir");
   f.reject(["export", f.kb, "--output", path.join(f.temp, "linked-source.zip")], "symlink_refused");
   assert.deepEqual(fs.readdirSync(outside), []);
