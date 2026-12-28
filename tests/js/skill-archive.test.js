@@ -508,3 +508,32 @@ except m.ArchiveError as error: print(str(error));sys.exit(3)
   assert.equal(result.stdout.trim(), "unsafe_path");
   f.reject(["verify", bad], "unsafe_path");
 });
+
+test("archive-log quarters survive export, verify and restore without unrelated logs", (t) => {
+  const f = fixture(t, true);
+  fs.mkdirSync(path.join(f.kb, "logs"));
+  fs.writeFileSync(path.join(f.kb, "logs/private.txt"), "unrelated");
+  fs.writeFileSync(path.join(f.kb, "logs/log-2025-Q5.md"), "not a quarter");
+  fs.writeFileSync(path.join(f.kb, "logs/log-2019-Q4.md"), "# Prior\r\n历史\r\n");
+  fs.appendFileSync(path.join(f.kb, "log.md"), "\n## 2020-05-31 ingest | Old\n一份旧记录\n");
+  const rotate = spawnSync(python, [path.resolve(__dirname, "../../scripts/wiki-scale.py"), "archive-log", f.kb],
+    { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  assert.equal(rotate.status, 0, rotate.stderr);
+  assert.ok(fs.readFileSync(path.join(f.kb, "logs/log-2020-Q2.md"), "utf8").includes("一份旧记录"));
+  const exported = f.ok("export", f.kb, "--output", f.zip);
+  f.ok("verify", f.zip);
+  const target = path.join(f.temp, "restore");
+  f.ok("restore", f.zip, "--target", target);
+  for (const relative of ["log.md", "logs/log-2019-Q4.md", "logs/log-2020-Q2.md"]) {
+    assert.deepEqual(fs.readFileSync(path.join(target, relative)), fs.readFileSync(path.join(f.kb, relative)), relative);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(target, "logs")).sort(), ["log-2019-Q4.md", "log-2020-Q2.md"]);
+  assert.ok(exported.excluded.includes("logs/private.txt"));
+  const entries = readZip(f.zip);
+  const manifest = manifestOf(entries);
+  manifest.files.find((entry) => entry.path === "logs/log-2019-Q4.md").path = "logs/private.txt";
+  replaceManifest(entries, manifest);
+  const invalid = path.join(f.temp, "unexpected.zip");
+  writeZip(invalid, entries);
+  f.reject(["verify", invalid], "invalid_manifest_path");
+});
