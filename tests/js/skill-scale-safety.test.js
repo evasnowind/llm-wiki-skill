@@ -86,3 +86,26 @@ test("a reviewed inbox plan excludes later arrivals and refuses changed copies b
   assert.equal(result.kept_count, 1);
   assert.equal(f.read("inbox/next/a.txt"), "a");
 });
+
+test("rebuild-index replaces only its navigation and shards, retaining user bytes and unmanaged files", (t) => {
+  const manual = "# 个人导航\r\n\r\n[[wiki/topics/手写.md|手写链接]]\r\n";
+  const f = fixture(t, {
+    "index.md": manual, "wiki/topics/手写.md": "# 手写\n",
+    "wiki/indexes/my-map.md": "Keep me.\n", "wiki/sources/2025-01-02-old.md": "# Old\n",
+  });
+  f.scale("rebuild-index");
+  assert.ok(f.read("index.md").includes(manual));
+  assert.equal(f.read("wiki/indexes/my-map.md"), "Keep me.\n");
+  const extra = "人工补充（保留行尾）\r\n";
+  fs.appendFileSync(f.at("index.md"), extra);
+  fs.unlinkSync(f.at("wiki/sources/2025-01-02-old.md"));
+  f.scale("rebuild-index");
+  const index = f.read("index.md");
+  assert.ok(index.includes(manual) && index.includes(extra));
+  assert.equal((index.match(/wiki\/topics\/手写\.md/g) || []).length, 1);
+  assert.equal((index.match(/知识库索引（分层导航）/g) || []).length, 1);
+  assert.ok(!index.includes("sources-2025-Q1"));
+  assert.equal(fs.existsSync(f.at("wiki/indexes/sources-2025-Q1.md")), false);
+  f.scale("rebuild-index");
+  assert.equal(f.read("index.md"), index);
+});
