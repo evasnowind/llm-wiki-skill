@@ -1,5 +1,22 @@
 # Changelog
 
+## v3.8.2 (2026-12-31)
+
+### 修复
+
+- `scripts/wiki-scale.py`：在 88 字符截断前先将摘要中的 `[[path|alias]]` / `[[path\|alias]]` 归一为可读文本并剥离反引号/方括号，避免索引页残留半截路径。
+- `scripts/lib/skill-retrieval.js` 与 `scripts/wiki-scale.py`：兼容多行 YAML 块列表格式的 `tags` 与 `aliases`（Obsidian 常见写法），修复检索排序与 `check-entity` 漏召回问题。
+- `scripts/lint-runner.sh`：将 `--strict` 退出码判定移入现有 Node 进程，移除对可选 `jq` 的依赖，修复缺失 `jq` 时 `--strict` 静默放行（返回 0）的问题。
+- `scripts/lib/skill-retrieval.js`：非引号检索词自动剥离首尾句读标点并切分顿号/逗号列表，修复短词带标点（如 `图谱？`、`RAG?`）0 召回问题，同时保留 `C++` 等技术符号与引号精确匹配。
+- `scripts/wiki-scale.py`：实体入度改为按来源页去重与路径感知，跳过围栏代码块和行内代码中的伪链接，并兼容 Markdown 表格转义双链 `[[page\|alias]]`。
+- `scripts/wiki-scale.py`：同步支持英文知识库 `.wiki-schema.md` 的 `## Alias Table` 与英文 `wiki/overview.md` 计数行刷新。
+- `scripts/llm-wiki.js`：校验 Python `>= 3.8` 并传递 `PYTHONIOENCODING=utf-8`，在 Windows 上自动探测常见 Git Bash 路径（支持 `PYTHON_CMD` / `LLM_WIKI_BASH` 覆盖）。
+
+### 改进
+
+- `install.sh`：新增 `--platform all` 支持多平台一键安装与升级，并在目标技能目录写入 `.llm-wiki-commit` 记录提交 SHA。
+- `platforms/claude/companions/llm-wiki-upgrade/SKILL.md`（v1.2.0）：结合版本号与 `.llm-wiki-commit` 判定更新，修复同版本号下热修提交被跳过的问题。
+
 ## v3.8.1 (2026-12-28)
 
 ### 数据保护修复

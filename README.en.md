@@ -10,7 +10,7 @@ Based on [Andrej Karpathy](https://karpathy.ai/)'s [llm-wiki methodology](https:
 
 Turn scattered information into a growing, interconnected knowledge base
 
-[![version](https://img.shields.io/badge/v3.8.1-Skill%20Data%20Safety-E8D5B5?style=flat-square&labelColor=3a3026&color=E8D5B5)](https://github.com/evasnowind/llm-wiki-skill)
+[![version](https://img.shields.io/badge/v3.8.2-Skill%20Reliability-E8D5B5?style=flat-square&labelColor=3a3026&color=E8D5B5)](https://github.com/evasnowind/llm-wiki-skill)
 [![license](https://img.shields.io/badge/MIT-license-5a6e5c?style=flat-square&labelColor=3a3026)](LICENSE)
 ![platforms](https://img.shields.io/badge/Claude·Codex·OpenClaw·Hermes-multi--platform-7a96a6?style=flat-square&labelColor=3a3026)
 
@@ -19,7 +19,7 @@ Turn scattered information into a growing, interconnected knowledge base
 ---
 
 > [!NOTE]
-> **Project Status (v3.8.1)**
+> **Project Status (v3.8.2)**
 >
 > Version 3.8.1 fixes missing quarterly logs in ZIP backups. If you previously rotated logs, [export a new archive](scripts/skill-workflows/archive.md) from a copy that still has `logs/`.
 >

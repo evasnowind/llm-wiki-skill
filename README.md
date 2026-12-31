@@ -10,7 +10,7 @@
 
 把碎片化的信息变成持续积累、互相链接的知识库
 
-[![version](https://img.shields.io/badge/v3.8.1-Skill--first%20大规模治理版-E8D5B5?style=flat-square&labelColor=3a3026&color=E8D5B5)](https://github.com/evasnowind/llm-wiki-skill)
+[![version](https://img.shields.io/badge/v3.8.2-Skill--first%20大规模治理版-E8D5B5?style=flat-square&labelColor=3a3026&color=E8D5B5)](https://github.com/evasnowind/llm-wiki-skill)
 [![license](https://img.shields.io/badge/MIT-license-5a6e5c?style=flat-square&labelColor=3a3026)](LICENSE)
 ![platforms](https://img.shields.io/badge/Claude·Codex·OpenClaw·Hermes-多平台-7a96a6?style=flat-square&labelColor=3a3026)
 
@@ -19,7 +19,7 @@
 ---
 
 > [!NOTE]
-> **项目状态（v3.8.1 · Skill-first 演进分支）**
+> **项目状态（v3.8.2 · Skill-first 演进分支）**
 >
 > 本分支基于 `sdyckjq-lab/llm-wiki-skill` v3.7.0 深度演进，聚焦 **纯 Skill 大规模个人知识库引擎**：提供中文分词与别名加权检索、可核验证据包、Review 原子发布、Markdown 保真增量更新、知识新鲜度追踪、分层索引与 2-Source 实体治理，以及统一 CLI 入口 `node scripts/llm-wiki.js <command>`。
 >
