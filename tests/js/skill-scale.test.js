@@ -152,3 +152,28 @@ test("wiki-scale.py rebuild-index, check-entity, archive-log, clean-inbox and un
     assert.equal(lintJson.derived.orphan_count, 0);
   }
 });
+
+test("lint-runner.sh --strict exits 2 on errors even without jq on PATH", (t) => {
+  if (process.platform === "win32") return t.skip("POSIX bash test");
+  const root = makeFixture(t, {
+    ".wiki-schema.md": "# Schema\n",
+    "index.md": "# Index\n- [[wiki/entities/Missing.md|Missing]]\n",
+    "wiki/sources/2026-12-20-a.md": "# A\nSee [[wiki/entities/Missing.md|Missing]].\n",
+  });
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "llm-wiki-nojq-"));
+  t.after(() => fs.rmSync(binDir, { recursive: true, force: true }));
+  // Provide node, bash, mktemp, rm, dirname without jq on PATH.
+  fs.symlinkSync(process.execPath, path.join(binDir, "node"));
+  for (const tool of ["bash", "mktemp", "rm", "dirname"]) {
+    const found = spawnSync("which", [tool], { encoding: "utf8" }).stdout.trim();
+    if (found) fs.symlinkSync(found, path.join(binDir, tool));
+  }
+  const env = { ...process.env, PATH: binDir };
+  const lintScript = path.join(REPO_ROOT, "scripts", "lint-runner.sh");
+  const resText = spawnSync("bash", [lintScript, root, "--strict"], { encoding: "utf8", env });
+  assert.equal(resText.status, 2, resText.stderr || resText.stdout);
+  const resJson = spawnSync("bash", [lintScript, root, "--strict", "--json"], { encoding: "utf8", env });
+  assert.equal(resJson.status, 2, resJson.stderr || resJson.stdout);
+  const parsed = JSON.parse(resJson.stdout);
+  assert.ok(parsed.derived.broken_count > 0);
+});

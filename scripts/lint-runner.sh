@@ -74,13 +74,15 @@ if ! node "$CLI" check "$WIKI_ROOT" --json > "$REPORT_FILE"; then
   exit 1
 fi
 
-node - "$REPORT_FILE" "$WIKI_ROOT" "$FORMAT" <<'NODE'
+node - "$REPORT_FILE" "$WIKI_ROOT" "$FORMAT" "$STRICT" <<'NODE'
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 
-const [reportPath, kbRoot, format] = process.argv.slice(2);
+const [reportPath, kbRoot, format, strictFlag] = process.argv.slice(2);
 const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+const hasStrictError = strictFlag === "1" && report.groups.some((group) => group.severity === "error");
+const exitCode = hasStrictError ? 2 : 0;
 const targets = report.inventory.targets;
 const targetPaths = new Set(targets.map((item) => item.path));
 const metadata = new Map(report.source_metadata.map((item) => [item.source_path, item]));
@@ -174,7 +176,7 @@ const output = {
 if (format === "json") {
   // Wait for stdout to flush completely before exiting (avoids >64KB pipe truncation on macOS/Linux)
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`, () => {
-    process.exit(0);
+    process.exit(exitCode);
   });
 } else {
 
@@ -243,12 +245,7 @@ section("非规范路径链接（已按实际路径建边）", warningRows("nonc
 section("可移植路径冲突", warningRows("portable_path_collision"), "（无可移植路径冲突）");
 section("待创建包装清理（目标现已存在）", report.stale_pending_wrappers.map((item) => `${item.source_path}: ${item.raw_link} → ${item.replacement}`), "（无待清理包装）");
 console.log("=== 机械检查完成。矛盾检测、交叉引用、置信度抽查由 AI 继续执行 ===");
+process.exit(exitCode);
 }
 NODE
-RENDER_STATUS=$?
-[ "$RENDER_STATUS" -eq 0 ] || exit 1
-
-if [ "$STRICT" -eq 1 ] && jq -e 'any(.groups[]; .severity == "error")' "$REPORT_FILE" > /dev/null 2>&1; then
-  exit 2
-fi
-exit 0
+exit $?
