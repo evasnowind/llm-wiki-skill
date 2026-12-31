@@ -67,6 +67,41 @@ def read_text(path: Path) -> str:
     return path.read_bytes().decode("utf-8", errors="ignore").replace("\r\n", "\n")
 
 
+def parse_frontmatter_list(fm: str, key: str) -> list:
+    """Parse both inline YAML arrays (key: [a, b]) and multi-line YAML block lists."""
+    lines = fm.splitlines()
+    pattern = re.compile(rf"^{re.escape(key)}\s*:(.*)$", re.IGNORECASE)
+    for idx, line in enumerate(lines):
+        m = pattern.match(line)
+        if not m:
+            continue
+        rest = m.group(1).strip()
+        if rest.startswith("["):
+            end_bracket = rest.find("]")
+            inner = rest[1:end_bracket] if end_bracket >= 0 else rest[1:]
+            return [
+                item.strip().strip('"').strip("'")
+                for item in inner.split(",")
+                if item.strip().strip('"').strip("'")
+            ]
+        if rest:
+            val = rest.strip().strip('"').strip("'")
+            return [val] if val else []
+        items = []
+        for sub in lines[idx + 1 :]:
+            if not sub.strip() or sub.lstrip().startswith("#"):
+                continue
+            m_item = re.match(r"^[ \t]*-\s+(.*)$", sub)
+            if m_item:
+                val = m_item.group(1).strip().strip('"').strip("'")
+                if val:
+                    items.append(val)
+            else:
+                break
+        return items
+    return []
+
+
 def extract_summary_and_meta(path: Path) -> dict:
     txt = read_text(path)
     fm = ""
@@ -86,15 +121,8 @@ def extract_summary_and_meta(path: Path) -> dict:
         if m:
             updated = m.group(1)
 
-    aliases = []
-    m_al = re.search(r"^aliases:\s*\[(.*?)\]", fm, re.MULTILINE)
-    if m_al:
-        aliases = [a.strip().strip('"').strip("'") for a in m_al.group(1).split(",") if a.strip()]
-
-    tags = []
-    m_tg = re.search(r"^tags:\s*\[(.*?)\]", fm, re.MULTILINE)
-    if m_tg:
-        tags = [t.strip().strip('"').strip("'") for t in m_tg.group(1).split(",") if t.strip()]
+    aliases = parse_frontmatter_list(fm, "aliases")
+    tags = parse_frontmatter_list(fm, "tags")
 
     quote = ""
     for line in body.splitlines()[:25]:

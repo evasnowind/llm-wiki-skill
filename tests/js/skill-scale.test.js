@@ -203,3 +203,27 @@ test("wiki-scale.py normalizes wikilinks in index quotes before 88-char truncati
   assert.ok(shard.includes("表格别名"), shard);
   assert.ok(!shard.includes("VeryLongEntityPathNameForTesting"), "raw wikilink path must not leak into quote");
 });
+
+test("wiki-scale.py check-entity matches multi-line YAML block-list aliases", (t) => {
+  const py = findPython();
+  if (!py) return t.skip("python not available");
+  const root = makeFixture(t, {
+    ".wiki-schema.md": "# Schema\n",
+    "wiki/entities/Obsidian Note.md": [
+      "---",
+      "tags:",
+      "  - 实体",
+      "aliases:",
+      "  - \"Block Alias\"",
+      "  - 块列表别名",
+      "---",
+      "# Obsidian Note",
+    ].join("\n"),
+  });
+  const ce = spawnSync(py, [SCALE_PY, "check-entity", root, "块列表别名"], { encoding: "utf8" });
+  assert.equal(ce.status, 0, ce.stderr);
+  const res = JSON.parse(ce.stdout);
+  assert.equal(res.exists, true);
+  assert.equal(res.canonical, "Obsidian Note");
+  assert.equal(res.matched_by, "alias_or_schema");
+});

@@ -153,6 +153,30 @@ function termsForQuery(query, schema) {
   return groups;
 }
 
+function extractRankMetadata(metadata) {
+  const kept = [];
+  let capturingList = false;
+  for (const rawLine of metadata.split("\n")) {
+    const line = rawLine.replace(/\r$/u, "");
+    const keyMatch = /^([A-Za-z0-9_-]+)\s*:(.*)$/u.exec(line);
+    if (keyMatch) {
+      if (/^(title|tags|aliases)$/iu.test(keyMatch[1])) {
+        kept.push(line);
+        capturingList = keyMatch[2].trim() === "";
+      } else {
+        capturingList = false;
+      }
+      continue;
+    }
+    if (capturingList) {
+      if (!line.trim() || /^\s*#/u.test(line)) continue;
+      if (/^\s*-\s+/u.test(line)) kept.push(line);
+      else capturingList = false;
+    }
+  }
+  return kept.join("\n");
+}
+
 function parseDocument(text) {
   const lines = text.split("\n");
   if (lines.length > 100000) fail("document_too_complex");
@@ -192,7 +216,7 @@ function parseDocument(text) {
     sectionHeading = heading.filter(Boolean);
   }
   if (sectionStart < lines.length) sections.push({ start: sectionStart, end: lines.length - 1, heading: sectionHeading });
-  const rankMetadata = metadata.split("\n").filter((line) => /^\s*(title|tags|aliases)\s*:/iu.test(line)).join("\n");
+  const rankMetadata = extractRankMetadata(metadata);
   return { lines, bodyStart, sections, metadata: rankMetadata, derived: /^derived\s*:\s*true\s*$/imu.test(metadata) };
 }
 

@@ -253,3 +253,32 @@ test("CLI serialized output stays inside its declared character budget", (t) => 
   assert.ok(result.stdout.length <= 64000);
   assert.ok(JSON.parse(result.stdout).coverage.reasons.some((item) => item.code === "output_limit"));
 });
+
+test("multi-line YAML block lists for tags and aliases rank while private block lists stay excluded", (t) => {
+  const root = fixture(t, {
+    "wiki/entities/YamlBlock.md": [
+      "---",
+      "tags:",
+      "  - zzzblocktag",
+      "aliases:",
+      "  - xyzkali",
+      "secret:",
+      "  - hiddenval",
+      "---",
+      "# YamlBlock",
+      "",
+      "Unrelated body content.",
+    ].join("\n"),
+  });
+  const byAlias = search(root, { query: "xyzkali" });
+  assert.equal(byAlias.evidence.length, 1);
+  assert.equal(byAlias.evidence[0].path, "wiki/entities/YamlBlock.md");
+  assert.ok(byAlias.evidence[0].reasons.includes("metadata"));
+
+  const byTag = search(root, { query: "zzzblocktag" });
+  assert.equal(byTag.evidence.length, 1);
+  assert.equal(byTag.evidence[0].path, "wiki/entities/YamlBlock.md");
+
+  const bySecret = search(root, { query: "hiddenval" });
+  assert.equal(bySecret.evidence.length, 0);
+});
