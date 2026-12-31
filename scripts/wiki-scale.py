@@ -102,6 +102,27 @@ def parse_frontmatter_list(fm: str, key: str) -> list:
     return []
 
 
+def extract_wikilinks(body: str) -> list:
+    """Extract wikilink targets from Markdown body, skipping fenced code blocks and inline code."""
+    links = []
+    fence = None
+    for line in body.splitlines():
+        if fence:
+            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", line):
+                fence = None
+            continue
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = opening.group(1)
+            continue
+        cleaned = re.sub(r"`[^`]*`", "", line)
+        for raw_link in re.findall(r"(?<!!)\[\[([^\]]+)\]\]", cleaned):
+            target = re.split(r"\\?\|", raw_link, maxsplit=1)[0].split("#", 1)[0].strip()
+            if target:
+                links.append(target)
+    return links
+
+
 def extract_summary_and_meta(path: Path) -> dict:
     txt = read_text(path)
     fm = ""
@@ -136,7 +157,7 @@ def extract_summary_and_meta(path: Path) -> dict:
     if len(quote) > 88:
         quote = quote[:85] + "..."
 
-    links = re.findall(r"(?<!!)\[\[([^\]]+)\]\]", txt)
+    links = extract_wikilinks(body)
     return {
         "updated": updated,
         "aliases": aliases,
@@ -299,21 +320,31 @@ def cmd_rebuild_index(args) -> int:
         if "indexes" not in p.relative_to(wiki).parts
     ]
 
-    # Compute in-degree across wiki pages (excluding wiki/indexes/)
+    # Compute per-page deduplicated entity in-degree across wiki pages (excluding wiki/indexes/)
+    entity_stems = {f.stem for f in entities}
     in_deg = Counter()
     meta_cache = {}
     for p in all_wiki_md:
         meta = extract_summary_and_meta(p)
         meta_cache[p] = meta
-        for raw_link in meta["links"]:
-            target = raw_link.split("|")[0].split("#")[0].strip()
+        seen_targets = set()
+        for target in meta["links"]:
             if not target or target.startswith("raw/") or target.startswith("inbox/"):
                 continue
-            stem = target.split("/")[-1]
-            if stem.endswith(".md"):
-                stem = stem[:-3]
-            if stem != p.stem:
-                in_deg[stem] += 1
+            normalized = target[:-3] if target.endswith(".md") else target
+            if "/" in normalized:
+                if not normalized.startswith("wiki/entities/"):
+                    continue
+                stem = normalized.split("/")[-1]
+            else:
+                stem = normalized
+            if stem not in entity_stems:
+                continue
+            if p.parent == (wiki / "entities") and stem == p.stem:
+                continue
+            seen_targets.add(stem)
+        for stem in seen_targets:
+            in_deg[stem] += 1
 
     shards = {}
 
@@ -551,9 +582,9 @@ def cmd_distill_triggers(args) -> int:
         m = re.match(r"^(\d{4}-\d{2}-\d{2})", sf.stem)
         sdate = m.group(1) if m else "0000-00-00"
         source_dates[sf.stem] = sdate
-        txt = read_text(sf)
-        for raw_link in re.findall(r"(?<!!)\[\[([^\]]+)\]\]", txt):
-            t = raw_link.split("|")[0].split("#")[0].strip().split("/")[-1]
+        meta = extract_summary_and_meta(sf)
+        for target in set(meta["links"]):
+            t = target.split("/")[-1]
             if t.endswith(".md"):
                 t = t[:-3]
             link_to_sources[t].append((sdate, sf.stem))

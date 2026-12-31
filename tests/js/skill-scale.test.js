@@ -227,3 +227,37 @@ test("wiki-scale.py check-entity matches multi-line YAML block-list aliases", (t
   assert.equal(res.canonical, "Obsidian Note");
   assert.equal(res.matched_by, "alias_or_schema");
 });
+
+test("wiki-scale.py deduplicates entity in-degree per page, skips code fences, and supports table-escaped aliases", (t) => {
+  const py = findPython();
+  if (!py) return t.skip("python not available");
+  const files = {
+    ".wiki-schema.md": "# Schema\n",
+    "index.md": "# Index\n",
+    "log.md": "# Log\n",
+    "wiki/entities/Core.md": "# Core\n",
+    "wiki/entities/Dup.md": "# Dup\n",
+    "wiki/sources/Dup.md": "# Source with same stem\n",
+    "wiki/sources/2026-12-20-spam.md": [
+      "# Spam",
+      "[[Dup]] [[Dup]] [[Dup]] [[Dup]] [[Dup]] [[Dup]]",
+      "```md",
+      "[[Core]]",
+      "```",
+      "`[[Core]]`",
+      "[[wiki/sources/Dup.md|Dup]]",
+    ].join("\n"),
+  };
+  for (let i = 1; i <= 5; i += 1) {
+    files[`wiki/sources/2026-12-0${i}-ref.md`] = `# Ref ${i}\n| col |\n|---|\n| [[wiki/entities/Core.md\\|Core]] |\n`;
+  }
+  const root = makeFixture(t, files);
+  const rb = spawnSync(py, [SCALE_PY, "rebuild-index", root], { encoding: "utf8" });
+  assert.equal(rb.status, 0, rb.stderr);
+  const res = JSON.parse(rb.stdout);
+  assert.equal(res.counts.core_entities, 1, "only Core should reach 5 distinct referring pages");
+  const coreShard = fs.readFileSync(path.join(root, "wiki", "indexes", "entities-core.md"), "utf8");
+  const ltShard = fs.readFileSync(path.join(root, "wiki", "indexes", "entities-longtail.md"), "utf8");
+  assert.ok(coreShard.includes("[[wiki/entities/Core.md|Core]]（5链）"), coreShard);
+  assert.ok(ltShard.includes("[[wiki/entities/Dup.md|Dup]]"), ltShard);
+});
