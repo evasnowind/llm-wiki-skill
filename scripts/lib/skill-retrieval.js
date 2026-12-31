@@ -93,6 +93,9 @@ function checkedLimits(options = {}) {
   return limits;
 }
 
+const SENTENCE_EDGE_PUNCT = /^[?？!！,，。;；:：、()（）【】《》「」『』“”‘’'"]+|[?？!！,，。;；:：、()（）【】《》「」『』“”‘’'"]+$/gu;
+const CLAUSE_PUNCT = /[?？!！,，。;；:：、]+/u;
+
 function segmentQueryTerms(rawTokens) {
   const out = [];
   const seen = new Set();
@@ -108,12 +111,23 @@ function segmentQueryTerms(rawTokens) {
   const stopWords = new Set(["的", "了", "吗", "呢", "啊", "把", "被", "在", "是", "和", "与", "或", "及", "对", "中", "上", "下", "有", "之", "不", "如何", "怎么", "什么", "哪些"]);
   for (const raw of rawTokens) {
     const isQuoted = raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2;
-    const cleaned = fold(raw.replace(/^"|"$/g, ""));
-    if (!cleaned) continue;
+    const rawClean = fold(isQuoted ? raw.slice(1, -1) : raw);
+    if (!rawClean) continue;
+    const cleaned = isQuoted ? rawClean : (rawClean.replace(SENTENCE_EDGE_PUNCT, "") || rawClean);
     push(cleaned);
+    if (isQuoted) continue;
+    // Split unquoted tokens containing internal clause punctuation (e.g. "LLM、RAG") into individual terms.
+    if (CLAUSE_PUNCT.test(cleaned)) {
+      for (const piece of cleaned.split(CLAUSE_PUNCT)) {
+        const sub = piece.replace(SENTENCE_EDGE_PUNCT, "").trim();
+        if (!sub || sub === cleaned || stopWords.has(sub)) continue;
+        if (/^[\p{Script=Han}]$/u.test(sub)) continue;
+        push(sub);
+      }
+    }
     // For unquoted CJK runs longer than 3 chars (natural language queries without spaces),
     // add word segments so Chinese sentences recall cleanly without requiring verbatim substring match.
-    if (!isQuoted && /[\p{Script=Han}]/u.test(cleaned) && cleaned.length >= 4) {
+    if (/[\p{Script=Han}]/u.test(cleaned) && cleaned.length >= 4) {
       if (zhSegmenter) {
         for (const seg of zhSegmenter.segment(cleaned)) {
           const w = fold(seg.segment.trim());

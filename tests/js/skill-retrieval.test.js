@@ -282,3 +282,16 @@ test("multi-line YAML block lists for tags and aliases rank while private block 
   const bySecret = search(root, { query: "hiddenval" });
   assert.equal(bySecret.evidence.length, 0);
 });
+
+test("unquoted queries strip sentence punctuation and split clause lists while preserving technical symbols", (t) => {
+  const root = fixture(t, {
+    "wiki/entities/知识图谱.md": "# 知识图谱\n用于表示实体和关系。\n",
+    "wiki/entities/RAG.md": "# RAG\n检索增强生成与 C++ 引擎。\n",
+  });
+  assert.equal(search(root, { query: "图谱？" }).evidence[0]?.path, "wiki/entities/知识图谱.md");
+  assert.equal(search(root, { query: "RAG?" }).evidence[0]?.path, "wiki/entities/RAG.md");
+  assert.equal(search(root, { query: "C++" }).evidence[0]?.path, "wiki/entities/RAG.md");
+  const clause = search(root, { query: "图谱、RAG" });
+  assert.deepEqual(new Set(clause.evidence.map((e) => e.path)), new Set(["wiki/entities/知识图谱.md", "wiki/entities/RAG.md"]));
+  assert.equal(search(root, { query: '"RAG?"' }).evidence.length, 0, "quoted punctuation remains exact");
+});
