@@ -102,10 +102,11 @@ def extract_summary_and_meta(path: Path) -> dict:
         if s.startswith("> "):
             quote = re.sub(r"\s+", " ", s[2:].strip())
             break
+    # 先把 [[path|alias]] / [[path\|alias]] 归一为 alias、[[target]] 归一为 target，再截断长度
+    quote = re.sub(r"\[\[[^\[\]|]+\\?\|([^\[\]]+)\]\]", r"\1", quote)
+    quote = quote.replace("`", "'").replace("[[", "").replace("]]", "")
     if len(quote) > 88:
         quote = quote[:85] + "..."
-    # 剥离反引号与方括号，避免摘要片段破坏索引页的 Markdown/双链解析
-    quote = quote.replace("`", "'").replace("[[", "").replace("]]", "")
 
     links = re.findall(r"(?<!!)\[\[([^\]]+)\]\]", txt)
     return {

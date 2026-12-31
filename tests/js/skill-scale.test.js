@@ -177,3 +177,29 @@ test("lint-runner.sh --strict exits 2 on errors even without jq on PATH", (t) =>
   const parsed = JSON.parse(resJson.stdout);
   assert.ok(parsed.derived.broken_count > 0);
 });
+
+test("wiki-scale.py normalizes wikilinks in index quotes before 88-char truncation", (t) => {
+  const py = findPython();
+  if (!py) return t.skip("python not available");
+  const root = makeFixture(t, {
+    ".wiki-schema.md": "# Schema\n",
+    "index.md": "# Index\n",
+    "log.md": "# Log\n",
+    "wiki/sources/2026-12-20-long-quote.md": [
+      "---",
+      "tags: [素材摘要]",
+      "created: 2026-12-20",
+      "updated: 2026-12-20",
+      "---",
+      "# Long Quote",
+      "",
+      "> 前置摘要文字长度接近截断边界，这里重点讨论 [[wiki/entities/VeryLongEntityPathNameForTesting.md|核心实体]] 与 [[wiki/entities/TableAlias.md\\|表格别名]] 的关系。",
+    ].join("\n"),
+  });
+  const rb = spawnSync(py, [SCALE_PY, "rebuild-index", root], { encoding: "utf8" });
+  assert.equal(rb.status, 0, rb.stderr);
+  const shard = fs.readFileSync(path.join(root, "wiki", "indexes", "sources-2026-Q4.md"), "utf8");
+  assert.ok(shard.includes("核心实体"), shard);
+  assert.ok(shard.includes("表格别名"), shard);
+  assert.ok(!shard.includes("VeryLongEntityPathNameForTesting"), "raw wikilink path must not leak into quote");
+});
