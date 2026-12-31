@@ -178,18 +178,17 @@ def parse_schema_aliases(kb_root: Path) -> list:
     txt = read_text(schema)
     groups = []
     in_alias = False
-    in_code = False
     for line in txt.splitlines():
-        if line.startswith("## ") and "别名" in line:
-            in_alias = True
+        if re.match(r"^#{1,6}\s", line):
+            in_alias = bool(re.search(r"别名|alias\s+table", line, re.IGNORECASE))
             continue
-        if in_alias and line.startswith("## "):
-            break
-        if in_alias and line.strip().startswith("```"):
-            in_code = not in_code
+        if not in_alias:
             continue
-        if in_alias and in_code and "=" in line:
-            parts = [p.strip() for p in line.split("=") if p.strip()]
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("```", "~~~", "-", "*", "|", ">")):
+            continue
+        if "=" in stripped:
+            parts = [p.strip() for p in stripped.split("=") if p.strip()]
             if len(parts) >= 2:
                 groups.append(parts)
     return groups
@@ -491,11 +490,11 @@ def cmd_rebuild_index(args) -> int:
     if ov_bytes is not None:
         ov_txt = ov_bytes.decode("utf-8")
         replacements = [
-            (r"(\|\s*素材\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(sources)}\g<2>"),
-            (r"(\|\s*实体\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(entities)}\g<2>"),
-            (r"(\|\s*主题\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(topics)}\g<2>"),
-            (r"(\|\s*对比\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(comparisons)}\g<2>"),
-            (r"(\|\s*综合\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(synthesis)}\g<2>"),
+            (r"(\|\s*(?:素材|Sources)\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(sources)}\g<2>"),
+            (r"(\|\s*(?:实体|Entities)\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(entities)}\g<2>"),
+            (r"(\|\s*(?:主题|Topics)\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(topics)}\g<2>"),
+            (r"(\|\s*(?:对比|Comparisons)\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(comparisons)}\g<2>"),
+            (r"(\|\s*(?:综合|Synthesis)\s*\|\s*)\d+(\s*\|)", rf"\g<1>{len(synthesis)}\g<2>"),
         ]
         new_ov = ov_txt
         for pat, rep in replacements:

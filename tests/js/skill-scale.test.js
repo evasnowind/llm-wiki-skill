@@ -261,3 +261,39 @@ test("wiki-scale.py deduplicates entity in-degree per page, skips code fences, a
   assert.ok(coreShard.includes("[[wiki/entities/Core.md|Core]]（5链）"), coreShard);
   assert.ok(ltShard.includes("[[wiki/entities/Dup.md|Dup]]"), ltShard);
 });
+
+test("wiki-scale.py supports English Alias Table and English overview.md counts", (t) => {
+  const py = findPython();
+  if (!py) return t.skip("python not available");
+  const root = makeFixture(t, {
+    ".wiki-schema.md": "# Schema\n\n## Alias Table\n\nRetrieval Augmented Generation = RAG\n",
+    "index.md": "# Wiki Index\n",
+    "log.md": "# Log\n",
+    "wiki/overview.md": [
+      "| Type | Count | View |",
+      "|------|-------|------|",
+      "| Sources | 0 | [Source Summaries](../index.md#source-summaries) |",
+      "| Entities | 0 | [Entity Pages](../index.md#entity-pages) |",
+      "| Topics | 0 | [Topic Pages](../index.md#topic-pages) |",
+      "| Comparisons | 0 | [Comparisons](../index.md#comparisons) |",
+      "| Synthesis | 0 | [Synthesis](../index.md#synthesis) |",
+    ].join("\n") + "\n",
+    "wiki/entities/Retrieval Augmented Generation.md": "# Retrieval Augmented Generation\n",
+    "wiki/sources/2026-12-20-rag.md": "# RAG Paper\n",
+    "wiki/topics/Search.md": "# Search\n",
+  });
+  const ce = spawnSync(py, [SCALE_PY, "check-entity", root, "RAG"], { encoding: "utf8" });
+  assert.equal(ce.status, 0, ce.stderr);
+  const ceJson = JSON.parse(ce.stdout);
+  assert.equal(ceJson.exists, true);
+  assert.equal(ceJson.canonical, "Retrieval Augmented Generation");
+
+  const rb = spawnSync(py, [SCALE_PY, "rebuild-index", root], { encoding: "utf8" });
+  assert.equal(rb.status, 0, rb.stderr);
+  const ov = fs.readFileSync(path.join(root, "wiki", "overview.md"), "utf8");
+  assert.ok(ov.includes("| Sources | 1 |"), ov);
+  assert.ok(ov.includes("| Entities | 1 |"), ov);
+  assert.ok(ov.includes("| Topics | 1 |"), ov);
+  assert.ok(ov.includes("| Comparisons | 0 |"), ov);
+  assert.ok(ov.includes("| Synthesis | 0 |"), ov);
+});
