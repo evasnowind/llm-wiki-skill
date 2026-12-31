@@ -321,3 +321,27 @@ test("install.sh supports --platform all for multi-platform install/upgrade and 
   assert.ok(upgDry.stdout.includes("更新 claude 的 llm-wiki"), upgDry.stdout);
   assert.ok(upgDry.stdout.includes("更新 codex 的 llm-wiki"), upgDry.stdout);
 });
+
+test("llm-wiki.js rejects Python < 3.8 stubs and falls back to valid Python 3.8+", (t) => {
+  if (process.platform === "win32") return t.skip("POSIX stub test");
+  const realPy = findPython();
+  if (!realPy) return t.skip("python not available");
+  const realPyPath = spawnSync("which", [realPy], { encoding: "utf8" }).stdout.trim();
+  const root = makeFixture(t, {
+    ".wiki-schema.md": "# Schema\n",
+    "wiki/entities/Alpha.md": "# Alpha\n",
+  });
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "llm-wiki-pystub-"));
+  t.after(() => fs.rmSync(binDir, { recursive: true, force: true }));
+  // Fake python3 stub that passes --version (like Python 2 or MS Store shim) but fails the 3.8+ check
+  const fakePy3 = path.join(binDir, "python3");
+  fs.writeFileSync(fakePy3, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'Python 2.7.18'; exit 0; fi\nexit 1\n", { mode: 0o755 });
+  // Use a wrapper script instead of a symlink so macOS /usr/bin/python3 xcrun shims preserve argv[0].
+  fs.writeFileSync(path.join(binDir, "python"), `#!/bin/sh\nexec "${realPyPath}" "$@"\n`, { mode: 0o755 });
+
+  const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` };
+  delete env.PYTHON_CMD;
+  const res = spawnSync(process.execPath, [UNIFIED_CLI, "scale", "check-entity", root, "Alpha"], { encoding: "utf8", env });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.equal(JSON.parse(res.stdout).exists, true);
+});

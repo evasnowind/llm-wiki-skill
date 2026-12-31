@@ -16,10 +16,12 @@
  *   node scripts/llm-wiki.js graph <kb_root>
  */
 
+const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const SCRIPTS_DIR = __dirname;
+const PYTHON_VERSION_CHECK = "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)";
 
 function printHelp() {
   process.stdout.write(
@@ -43,17 +45,57 @@ Commands:
   );
 }
 
+function isValidPython(cmd, prefixArgs = []) {
+  const res = spawnSync(cmd, [...prefixArgs, "-c", PYTHON_VERSION_CHECK], { stdio: "ignore" });
+  return !res.error && res.status === 0;
+}
+
 function findPython() {
-  for (const candidate of process.platform === "win32" ? ["python", "py", "python3"] : ["python3", "python"]) {
-    const res = spawnSync(candidate, ["--version"], { stdio: "ignore" });
-    if (res.status === 0) return candidate;
+  const candidates = [];
+  if (process.env.PYTHON_CMD) candidates.push([process.env.PYTHON_CMD, []]);
+  if (process.platform === "win32") {
+    candidates.push(["python", []], ["py", ["-3"]], ["python3", []]);
+  } else {
+    candidates.push(["python3", []], ["python", []]);
   }
-  process.stderr.write("ERROR: python3/python not found in PATH\n");
+  for (const [cmd, prefixArgs] of candidates) {
+    if (isValidPython(cmd, prefixArgs)) return { cmd, prefixArgs };
+  }
+  process.stderr.write("ERROR: Python 3.8+ not found in PATH\n");
   process.exit(1);
 }
 
-function run(cmd, args) {
-  const res = spawnSync(cmd, args, { stdio: "inherit" });
+function findBash() {
+  const candidates = [];
+  if (process.env.LLM_WIKI_BASH) candidates.push(process.env.LLM_WIKI_BASH);
+  if (process.platform === "win32") {
+    const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+    const programFilesX86 = process.env["ProgramFiles(x86)"];
+    const localAppData = process.env.LOCALAPPDATA;
+    const winPaths = [
+      path.join(programFiles, "Git", "bin", "bash.exe"),
+      path.join(programFiles, "Git", "usr", "bin", "bash.exe"),
+      programFilesX86 && path.join(programFilesX86, "Git", "bin", "bash.exe"),
+      localAppData && path.join(localAppData, "Programs", "Git", "bin", "bash.exe"),
+      "C:\\Program Files\\Git\\bin\\bash.exe",
+    ].filter(Boolean);
+    for (const p of winPaths) {
+      if (fs.existsSync(p)) candidates.push(p);
+    }
+  }
+  candidates.push("bash");
+  for (const cmd of candidates) {
+    const res = spawnSync(cmd, ["--version"], { stdio: "ignore" });
+    if (!res.error && res.status === 0) return cmd;
+  }
+  process.stderr.write("ERROR: bash (or Git Bash on Windows) not found\n");
+  process.exit(1);
+}
+
+function run(cmd, args, extraEnv) {
+  const options = { stdio: "inherit" };
+  if (extraEnv) options.env = { ...process.env, ...extraEnv };
+  const res = spawnSync(cmd, args, options);
   if (res.error) {
     process.stderr.write(`ERROR: failed to execute ${cmd}: ${res.error.message}\n`);
     process.exit(1);
@@ -78,21 +120,30 @@ function main() {
       return run(process.execPath, [path.join(SCRIPTS_DIR, "markdown-cli.js"), ...rest]);
     case "freshness":
       return run(process.execPath, [path.join(SCRIPTS_DIR, "freshness-cli.js"), ...rest]);
-    case "scale":
-      return run(findPython(), [path.join(SCRIPTS_DIR, "wiki-scale.py"), ...rest]);
-    case "archive":
-      return run(findPython(), [path.join(SCRIPTS_DIR, "archive.py"), ...rest]);
+    case "scale": {
+      const py = findPython();
+      return run(py.cmd, [...py.prefixArgs, path.join(SCRIPTS_DIR, "wiki-scale.py"), ...rest], {
+        PYTHONIOENCODING: process.env.PYTHONIOENCODING || "utf-8",
+      });
+    }
+    case "archive": {
+      const py = findPython();
+      return run(py.cmd, [...py.prefixArgs, path.join(SCRIPTS_DIR, "archive.py"), ...rest], {
+        PYTHONIOENCODING: process.env.PYTHONIOENCODING || "utf-8",
+      });
+    }
     case "lint":
-      return run("bash", [path.join(SCRIPTS_DIR, "lint-runner.sh"), ...rest]);
+      return run(findBash(), [path.join(SCRIPTS_DIR, "lint-runner.sh"), ...rest]);
     case "graph": {
       const kbRoot = rest[0];
       if (!kbRoot) {
         process.stderr.write("Usage: node scripts/llm-wiki.js graph <kb_root>\n");
         process.exit(1);
       }
-      const r1 = spawnSync("bash", [path.join(SCRIPTS_DIR, "build-graph-data.sh"), kbRoot], { stdio: "inherit" });
+      const bash = findBash();
+      const r1 = spawnSync(bash, [path.join(SCRIPTS_DIR, "build-graph-data.sh"), kbRoot], { stdio: "inherit" });
       if (r1.status !== 0) process.exit(r1.status == null ? 1 : r1.status);
-      return run("bash", [path.join(SCRIPTS_DIR, "build-graph-html.sh"), kbRoot]);
+      return run(bash, [path.join(SCRIPTS_DIR, "build-graph-html.sh"), kbRoot]);
     }
     default:
       process.stderr.write(`ERROR: unknown command "${command}". Run with --help for usage.\n`);
