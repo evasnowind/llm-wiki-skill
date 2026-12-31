@@ -297,3 +297,27 @@ test("wiki-scale.py supports English Alias Table and English overview.md counts"
   assert.ok(ov.includes("| Comparisons | 0 |"), ov);
   assert.ok(ov.includes("| Synthesis | 0 |"), ov);
 });
+
+test("install.sh supports --platform all for multi-platform install/upgrade and writes .llm-wiki-commit", (t) => {
+  if (process.platform === "win32") return t.skip("POSIX bash test");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "llm-wiki-install-all-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
+  const env = { ...process.env, HOME: home, LLM_WIKI_SKIP_GRAPH_ENGINE_BUILD: "1" };
+
+  const inst = spawnSync("bash", [path.join(REPO_ROOT, "install.sh"), "--platform", "all"], { encoding: "utf8", env });
+  assert.equal(inst.status, 0, inst.stderr || inst.stdout);
+  for (const dir of [path.join(home, ".claude", "skills", "llm-wiki"), path.join(home, ".codex", "skills", "llm-wiki")]) {
+    assert.ok(fs.existsSync(path.join(dir, "SKILL.md")), dir);
+    const stamp = fs.readFileSync(path.join(dir, ".llm-wiki-commit"), "utf8").trim();
+    assert.match(stamp, /^[0-9a-f]{40}$/);
+  }
+  assert.ok(fs.existsSync(path.join(home, ".claude", "skills", "llm-wiki-upgrade", "SKILL.md")));
+
+  // Multi-platform upgrade via --platform all (using a non-git copy so git pull is skipped cleanly)
+  const upgDry = spawnSync("bash", [path.join(REPO_ROOT, "install.sh"), "--upgrade", "--platform", "all", "--dry-run"], { encoding: "utf8", env });
+  assert.equal(upgDry.status, 0, upgDry.stderr || upgDry.stdout);
+  assert.ok(upgDry.stdout.includes("更新 claude 的 llm-wiki"), upgDry.stdout);
+  assert.ok(upgDry.stdout.includes("更新 codex 的 llm-wiki"), upgDry.stdout);
+});

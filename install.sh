@@ -61,15 +61,15 @@ err()   { printf '\033[31m[错误]\033[0m %s\n' "$1" >&2; }
 usage() {
   cat <<'EOF'
 用法：
-  bash install.sh --platform <claude|codex|openclaw|hermes|auto> [--dry-run]
+  bash install.sh --platform <claude|codex|openclaw|hermes|all|auto> [--dry-run]
   bash install.sh --platform claude --install-hooks
   bash install.sh --install-hooks
   bash install.sh --uninstall-hooks
-  bash install.sh --upgrade [--platform <claude|codex|openclaw|hermes|auto>]
+  bash install.sh --upgrade [--platform <claude|codex|openclaw|hermes|all|auto>]
   bash install.sh --platform codex --with-optional-adapters
 
 选项：
-  --platform         目标平台。默认 auto；只有检测到唯一平台时才会自动安装。
+  --platform         目标平台。默认 auto（仅唯一平台时自动执行）；传 all 可一次处理所有已检测到的平台。
   --dry-run          只打印安装计划，不写入文件。
   --target-dir       指定技能目标目录（直接传最终的 llm-wiki 目录）。
   --with-optional-adapters  显式启用网页 / X / YouTube / 公众号等可选提取器安装。
@@ -390,6 +390,16 @@ install_bundle() {
       fi
     done
     ok "已校验全部 ${#MANAGED_ITEMS[@]} 项安装清单文件"
+
+    local commit_sha=""
+    if [ -e "$SCRIPT_DIR/.git" ] && command -v git >/dev/null 2>&1; then
+      commit_sha="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || true)"
+    elif [ -f "$SCRIPT_DIR/.llm-wiki-commit" ]; then
+      commit_sha="$(tr -d '\r\n' < "$SCRIPT_DIR/.llm-wiki-commit")"
+    fi
+    if [ -n "$commit_sha" ]; then
+      printf '%s\n' "$commit_sha" > "$target_dir/.llm-wiki-commit"
+    fi
   fi
 }
 
@@ -622,12 +632,12 @@ if [ "$INSTALL_HOOKS" -eq 1 ] && [ "$UNINSTALL_HOOKS" -eq 1 ]; then
 fi
 
 if [ "$UPGRADE" -eq 1 ]; then
-  if [ -n "$TARGET_DIR" ] && [ "$PLATFORM" = "auto" ]; then
-    err "自定义目标目录升级时请显式传入 --platform"
+  if [ -n "$TARGET_DIR" ] && { [ "$PLATFORM" = "auto" ] || [ "$PLATFORM" = "all" ]; }; then
+    err "自定义目标目录升级时请显式传入具体平台（--platform claude|codex|openclaw|hermes）"
     exit 1
   fi
 
-  if [ "$PLATFORM" = "auto" ]; then
+  if [ "$PLATFORM" = "auto" ] || [ "$PLATFORM" = "all" ]; then
     detected_platforms=()
     for p in claude codex openclaw hermes; do
       skill_root_candidate="$(resolve_platform_skill_root "$p")"
@@ -639,12 +649,14 @@ if [ "$UPGRADE" -eq 1 ]; then
       exit 1
     fi
 
-    if [ "${#detected_platforms[@]}" -gt 1 ]; then
-      err "检测到多个已安装平台：${detected_platforms[*]}。升级时请显式传入 --platform"
+    if [ "$PLATFORM" = "auto" ] && [ "${#detected_platforms[@]}" -gt 1 ]; then
+      err "检测到多个已安装平台：${detected_platforms[*]}。升级时请显式传入 --platform <平台名> 或 --platform all"
       exit 1
     fi
 
-    PLATFORM="${detected_platforms[0]}"
+    if [ "$PLATFORM" = "auto" ]; then
+      PLATFORM="${detected_platforms[0]}"
+    fi
     UPGRADE_PLATFORMS=("${detected_platforms[@]}")
   else
     UPGRADE_PLATFORMS=("$PLATFORM")
@@ -711,10 +723,66 @@ if [ "$UPGRADE" -eq 1 ]; then
   else
     print_optional_adapter_hint
   fi
-  print_claude_upgrade_hint "$PLATFORM"
+  for upgrade_platform in "${UPGRADE_PLATFORMS[@]}"; do
+    print_claude_upgrade_hint "$upgrade_platform"
+  done
 
   echo ""
   ok "llm-wiki 升级完成"
+  exit 0
+fi
+
+if [ "$PLATFORM" = "all" ]; then
+  if [ -n "$TARGET_DIR" ]; then
+    err "--platform all 不能与 --target-dir 同时使用"
+    exit 1
+  fi
+  if [ "$INSTALL_HOOKS" -eq 1 ] || [ "$UNINSTALL_HOOKS" -eq 1 ]; then
+    err "只有 Claude Code 支持 SessionStart hook，请显式传入 --platform claude"
+    exit 1
+  fi
+
+  detected_platforms=()
+  while IFS= read -r platform_name; do
+    [ -n "$platform_name" ] && detected_platforms+=("$platform_name")
+  done < <(detect_available_platforms)
+
+  if [ "${#detected_platforms[@]}" -eq 0 ]; then
+    err "没有检测到受支持的平台目录。请显式传入 --platform claude|codex|openclaw|hermes"
+    exit 1
+  fi
+
+  echo ""
+  echo "================================"
+  echo "  llm-wiki 多平台安装"
+  echo "================================"
+  echo ""
+  echo "目标平台：${detected_platforms[*]}"
+
+  for install_platform in "${detected_platforms[@]}"; do
+    SKILL_ROOT="$(resolve_platform_skill_root "$install_platform")"
+    TARGET_SKILL_DIR="$SKILL_ROOT/$SKILL_NAME"
+    echo ""
+    info "安装到 ${install_platform}：${TARGET_SKILL_DIR}"
+    run_cmd mkdir -p "$SKILL_ROOT"
+    run_cmd mkdir -p "$TARGET_SKILL_DIR"
+    install_bundle "$TARGET_SKILL_DIR"
+    install_companion_skills "$install_platform" "$SKILL_ROOT"
+    bootstrap_optional_adapters "$SKILL_ROOT"
+  done
+
+  print_source_boundary
+  if [ "$WITH_OPTIONAL_ADAPTERS" -eq 1 ]; then
+    check_environment
+  else
+    print_optional_adapter_hint
+  fi
+  for install_platform in "${detected_platforms[@]}"; do
+    print_claude_upgrade_hint "$install_platform"
+  done
+
+  echo ""
+  ok "llm-wiki 已准备完成"
   exit 0
 fi
 
